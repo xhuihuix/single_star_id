@@ -18,13 +18,14 @@ def _extract_exif_focal_mm(pil_img: Image.Image) -> float | None:
         exif = pil_img.getexif()
         if not exif:
             return None
-        for tag_id, value in exif.items():
-            if ExifTags.TAGS.get(tag_id) == "FocalLength":
-                if hasattr(value, "numerator") and hasattr(value, "denominator"):
-                    return float(value.numerator) / max(float(value.denominator), 1e-12)
-                if isinstance(value, tuple) and len(value) == 2 and value[1]:
-                    return float(value[0]) / float(value[1])
-                return float(value)
+        focal_tag = ExifTags.Base.FocalLength
+        value = exif.get_ifd(ExifTags.IFD.Exif).get(focal_tag)
+        if value is None:
+            value = exif.get(focal_tag)
+        if isinstance(value, tuple) and len(value) == 2:
+            return float(value[0]) / float(value[1])
+        if value is not None:
+            return float(value)
     except Exception:
         return None
     return None

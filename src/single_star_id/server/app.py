@@ -1,0 +1,224 @@
+"""FastAPI Web 服务入口与本地浏览器启动器。"""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+import socket
+import threading
+from typing import Any
+import webbrowser
+
+from fastapi import Body, FastAPI, File, HTTPException, Query, Response, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
+import uvicorn
+
+from .session import WebSession
+from .watch_service import WatchFolderService
+
+
+def _resolve_web_dir() -> Path:
+    here = Path(__file__).resolve()
+    candidates = [
+        here.parents[3] / "web",  # 源码开发路径: <repo>/web
+        here.parent / "web",      # 打包内路径
+    ]
+    for c in candidates:
+        if c.is_dir():
+            return c
+    raise FileNotFoundError("Cannot locate static web/ directory")
+
+
+def create_app(session: WebSession | None = None) -> FastAPI:
+    """构建 FastAPI 应用实例（支持注入测试会话）。"""
+    sess = session or WebSession()
+    app = FastAPI(title="SingleStarID Web", version="0.1.0")
+    clients: set[WebSocket] = set()
+
+    async def broadcast(event: dict[str, Any]) -> None:
+        dead: list[WebSocket] = []
+        for ws in list(clients):
+            try:
+                await ws.send_json(event)
+            except Exception:
+                dead.append(ws)
+        for ws in dead:
+            clients.discard(ws)
+
+    watch_service = WatchFolderService(sess, broadcast)
+    app.state.session = sess
+    app.state.watch_service = watch_service
+
+    @app.on_event("shutdown")
+    async def _on_shutdown() -> None:
+        await watch_service.stop()
+
+    @app.get("/api/state")
+    def api_get_state() -> dict[str, Any]:
+        return sess.get_state()
+
+    @app.post("/api/frame/open")
+    def api_open_frame(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        path = payload.get("path")
+        if not path:
+            raise HTTPException(status_code=400, detail="Missing 'path'")
+        try:
+            return sess.open_frame_path(path)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/frame/upload")
+    async def api_upload_frame(file: UploadFile = File(...)) -> dict[str, Any]:
+        raw = await file.read()
+        try:
+            return sess.open_frame_bytes(file.filename or "upload.png", raw)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/frame/{frame_id}/preview.png")
+    def api_frame_preview(
+        frame_id: int,
+        lo_pct: float = Query(2.0, ge=0.0, le=99.9),
+        hi_pct: float = Query(99.8, ge=0.1, le=100.0),
+    ) -> Response:
+        try:
+            png_bytes = sess.render_preview_png(frame_id, lo_pct=lo_pct, hi_pct=hi_pct)
+            return Response(
+                content=png_bytes,
+                media_type="image/png",
+                headers={"Cache-Control": "no-store"},
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.get("/api/frame/{frame_id}/histogram")
+    def api_frame_histogram(frame_id: int, bins: int = Query(128, ge=16, le=512)) -> dict[str, Any]:
+        try:
+            return sess.get_histogram(frame_id, bins=bins)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.get("/api/frame/{frame_id}/pixel")
+    def api_frame_pixel(frame_id: int, x: float = Query(...), y: float = Query(...)) -> dict[str, Any]:
+        try:
+            return sess.get_pixel_info(frame_id, x, y)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/config")
+    def api_update_config(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        try:
+            return sess.update_config(payload)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/catalog/load")
+    def api_load_catalog(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        try:
+            return sess.load_catalog(payload)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/detect")
+    def api_detect(payload: dict[str, Any] | None = Body(default=None)) -> dict[str, Any]:
+        try:
+            return sess.detect(payload)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/stars/state")
+    def api_star_state(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        try:
+            return sess.update_star_states(payload)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/stars/export_csv")
+    def api_export_csv() -> PlainTextResponse:
+        try:
+            csv_text = sess.export_csv_text()
+            return PlainTextResponse(
+                content=csv_text,
+                media_type="text/csv; charset=utf-8",
+                headers={"Content-Disposition": 'attachment; filename="detections.csv"'},
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/identify")
+    def api_identify(payload: dict[str, Any] | None = Body(default=None)) -> dict[str, Any]:
+        try:
+            return sess.identify(payload)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/watch/start")
+    async def api_watch_start(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        folder = payload.get("folder")
+        if not folder:
+            raise HTTPException(status_code=400, detail="Missing 'folder'")
+        skip_existing = bool(payload.get("skip_existing", True))
+        try:
+            return await watch_service.start(folder, skip_existing=skip_existing)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/watch/stop")
+    async def api_watch_stop() -> dict[str, Any]:
+        return await watch_service.stop()
+
+    @app.get("/api/presets/export")
+    def api_export_preset() -> dict[str, Any]:
+        return sess.export_preset()
+
+    @app.post("/api/presets/import")
+    def api_import_preset(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        try:
+            return sess.import_preset(payload)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.websocket("/ws/events")
+    async def ws_events(ws: WebSocket) -> None:
+        await ws.accept()
+        clients.add(ws)
+        try:
+            while True:
+                await ws.receive_text()
+        except WebSocketDisconnect:
+            clients.discard(ws)
+
+    web_dir = _resolve_web_dir()
+    app.mount("/static", StaticFiles(directory=str(web_dir)), name="static")
+
+    @app.get("/")
+    def index_page() -> FileResponse:
+        return FileResponse(str(web_dir / "index.html"))
+
+    return app
+
+
+def _pick_free_port(host: str = "127.0.0.1", preferred: int = 8765) -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        if s.connect_ex((host, preferred)) != 0:
+            return preferred
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind((host, 0))
+        return int(s.getsockname()[1])
+
+
+def launch_web(
+    *,
+    host: str = "127.0.0.1",
+    port: int | None = None,
+    open_browser: bool = True,
+) -> int:
+    """启动本地 Web 服务并打开默认浏览器。"""
+    target_port = port or _pick_free_port(host)
+    url = f"http://{host}:{target_port}/"
+    if open_browser:
+        # 延迟 0.6s 打开浏览器，等待 uvicorn 监听就绪
+        threading.Timer(0.6, lambda: webbrowser.open(url)).start()
+    uvicorn.run(create_app(), host=host, port=target_port, log_level="info")
+    return 0

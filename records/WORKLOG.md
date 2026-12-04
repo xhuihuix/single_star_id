@@ -6,3 +6,5 @@
 | :--- | :--- | :--- | :--- |
 | 2026-12-03 | 工程骨架搭建、Spec 编写、核心/IO/提取/算法/GUI 实现与非 GUI 单元测试 | 已完成（13 项非 GUI 测试通过，GUI 源码语法编译通过） | `records/01_INITIAL_SCAFFOLD.md` |
 | 2026-12-04 | 在 `day-star-flow` 完成可编辑安装、离屏 GUI 回归与 Windows 原生启动验收 | 已完成（20 项测试通过，其中 7 项为新增 GUI 测试。原生窗口启动与退出通过） | [02_LOCAL_GUI_TEST.md](02_LOCAL_GUI_TEST.md) |
+| 2026-12-04 | 架构调整为 Python 后端 (`server/`) + HTML/JS 前端 (`web/`)，编写 Spec 05 与回归测试（暂留 `gui/`） | 已完成（15 项非 GUI + Web 后端测试通过；待本地浏览器与热文件夹实测后清理旧 GUI） | [04_WEB_BACKEND_AND_UI_MIGRATION.md](04_WEB_BACKEND_AND_UI_MIGRATION.md) |
+| 2026-12-04 | 本地 Web 基线回归、浏览器联调和实拍识别核验 | 25 项测试通过；浏览器主流程通过，实拍 Triangle 存在容差敏感误识别；待目标 MAT 文件及 EOS Utility 联机复验 | [05_LOCAL_WEB_ACCEPTANCE.md](05_LOCAL_WEB_ACCEPTANCE.md) |

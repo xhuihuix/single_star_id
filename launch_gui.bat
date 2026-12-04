@@ -1,7 +1,7 @@
 @echo off
 rem ============================================================================
 rem SingleStarID GUI one-click launcher for Windows.
-rem Automatically locates the `day-star-flow` conda environment or another
+rem Automatically locates the `star-recognition` conda environment or another
 rem Python interpreter with PySide6 and pyqtgraph installed.
 rem
 rem Optional:
@@ -23,7 +23,13 @@ if defined CONDA_PREFIX call :try_python "%CONDA_PREFIX%\python.exe"
 call :try_python "%SCRIPT_DIR%.venv\Scripts\python.exe"
 call :try_python "%SCRIPT_DIR%venv\Scripts\python.exe"
 
-rem Known conda environment for this project: day-star-flow
+rem Known conda environment for this project: star-recognition
+call :try_python "D:\application\miniconda3\envs\star-recognition\python.exe"
+call :try_python "%USERPROFILE%\miniconda3\envs\star-recognition\python.exe"
+call :try_python "%USERPROFILE%\anaconda3\envs\star-recognition\python.exe"
+call :try_python "%USERPROFILE%\.conda\envs\star-recognition\python.exe"
+
+rem Backward-compatible environment name
 call :try_python "D:\application\miniconda3\envs\day-star-flow\python.exe"
 call :try_python "%USERPROFILE%\miniconda3\envs\day-star-flow\python.exe"
 call :try_python "%USERPROFILE%\anaconda3\envs\day-star-flow\python.exe"
@@ -34,8 +40,8 @@ for %%P in (python python3 py) do call :try_python "%%~$PATH:P"
 if not defined PYTHON_EXE (
     echo.
     echo [SingleStarID] 未找到包含 PySide6 和 pyqtgraph 的 Python 解释器。
-    echo [SingleStarID] 请先在 conda 环境 day-star-flow 中安装依赖：
-    echo     conda activate day-star-flow
+    echo [SingleStarID] 请先在 conda 环境 star-recognition 中安装依赖：
+    echo     conda activate star-recognition
     echo     pip install -e ".[gui,dev]"
     echo.
     pause

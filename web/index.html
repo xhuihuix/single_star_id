@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SingleStarID · 单帧几何星图识别</title>
+  <link rel="stylesheet" href="/static/css/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <span class="brand-title">SingleStarID</span>
+      <span class="brand-sub">单帧几何星图识别</span>
+    </div>
+    <div class="topbar-status">
+      <span id="ws-badge" class="badge badge-muted">WS 连接中...</span>
+      <span id="frame-badge" class="badge badge-muted">未加载图像</span>
+      <button id="btn-quick-run" class="btn btn-primary btn-sm" title="一键提取并识别">一键提取 + 识别</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- 左侧控制栏 -->
+    <aside class="sidebar-left">
+      <!-- 1. 图像输入与热文件夹 -->
+      <details class="panel" open>
+        <summary class="panel-title">1. 输入与热文件夹</summary>
+        <div class="panel-body">
+          <div class="row-gap">
+            <label class="btn btn-secondary btn-file">
+              选择本地图像
+              <input id="file-upload" type="file" accept=".tif,.tiff,.png,.jpg,.jpeg" hidden />
+            </label>
+            <button id="btn-reset-view" class="btn btn-ghost">复位视图</button>
+          </div>
+          <div class="input-group">
+            <input id="input-frame-path" type="text" placeholder="或输入服务器本地图像路径..." />
+            <button id="btn-open-path" class="btn btn-secondary">打开</button>
+          </div>
+          <div class="field-row">
+            <label>灰度策略</label>
+            <select id="sel-gray-mode">
+              <option value="green">Green (G通道)</option>
+              <option value="luminance">Luminance (亮度)</option>
+              <option value="red">Red (R通道)</option>
+              <option value="blue">Blue (B通道)</option>
+            </select>
+          </div>
+          <div class="divider"></div>
+          <div class="input-group">
+            <input id="input-watch-folder" type="text" placeholder="热文件夹路径 (EOS Utility)" />
+            <button id="btn-watch-toggle" class="btn btn-secondary">启动监听</button>
+          </div>
+          <label class="check-row"><input id="chk-auto-extract" type="checkbox" checked /> 新图到达自动提取</label>
+          <label class="check-row"><input id="chk-auto-identify" type="checkbox" /> 新图到达自动识别</label>
+        </div>
+      </details>
+
+      <!-- 2. 相机与星表 -->
+      <details class="panel" open>
+        <summary class="panel-title">2. 相机与星表</summary>
+        <div class="panel-body">
+          <div id="camera-summary" class="info-box">相机: —</div>
+          <div class="row-gap">
+            <button id="btn-open-camera-modal" class="btn btn-secondary">配置相机参数</button>
+            <button id="btn-apply-exif" class="btn btn-ghost" disabled>应用 EXIF 焦距</button>
+          </div>
+          <div class="divider"></div>
+          <div id="catalog-summary" class="info-box">星表: —</div>
+          <div class="field-row">
+            <label>星表来源</label>
+            <select id="sel-catalog-kind">
+              <option value="synthetic">内置合成星表</option>
+              <option value="mat">MATLAB (.mat)</option>
+            </select>
+          </div>
+          <div id="mat-inputs" class="hidden">
+            <input id="input-mat-catalog" type="text" placeholder=".mat 星表路径" />
+            <input id="input-mat-index" type="text" placeholder=".mat 星对索引路径 (可选)" />
+          </div>
+          <div class="field-grid">
+            <div><label>索引极限星等</label><input id="num-idx-mag" type="number" step="0.1" value="5.5" /></div>
+            <div><label>最大角距 [deg]</label><input id="num-idx-ang" type="number" step="1" value="30" /></div>
+          </div>
+          <button id="btn-reload-catalog" class="btn btn-secondary full-width">加载 / 重建星表索引</button>
+        </div>
+      </details>
+
+      <!-- 3. 阶段 1 · ROI 与星点提取 -->
+      <details class="panel" open>
+        <summary class="panel-title">3. 阶段 1 · ROI 与星点提取</summary>
+        <div class="panel-body">
+          <div class="row-gap">
+            <label class="check-row"><input id="chk-use-roi" type="checkbox" /> 启用矩形 ROI</label>
+            <button id="btn-draw-roi" class="btn btn-ghost btn-sm">框选 ROI</button>
+            <button id="btn-clear-roi" class="btn btn-ghost btn-sm">清除</button>
+          </div>
+          <div id="roi-summary" class="muted-text">ROI: 全图</div>
+          <div class="field-grid">
+            <div><label>SNR 阈值</label><input id="num-snr" type="number" step="0.5" min="0.5" value="4.0" /></div>
+            <div><label>最小面积 [px]</label><input id="num-min-area" type="number" step="1" min="1" value="2" /></div>
+          </div>
+          <button id="btn-detect" class="btn btn-primary full-width">提取星点</button>
+        </div>
+      </details>
+
+      <!-- 4. 阶段 2 · 星点筛选与几何识别 -->
+      <details class="panel" open>
+        <summary class="panel-title">4. 阶段 2 · 筛选与几何识别</summary>
+        <div class="panel-body">
+          <div id="selection-summary" class="info-box">可用: 0 | 锁定: 0 | 剔除: 0</div>
+          <div class="field-row">
+            <label>画布点击模式</label>
+            <select id="sel-click-mode">
+              <option value="browse">浏览 / 平移</option>
+              <option value="exclude">点击剔除/恢复假星</option>
+              <option value="pin">点击锁定/取消星点</option>
+            </select>
+          </div>
+          <div class="row-gap">
+            <button id="btn-reset-stars" class="btn btn-ghost btn-sm">重置星点状态</button>
+            <button id="btn-export-csv" class="btn btn-ghost btn-sm">导出 CSV</button>
+          </div>
+          <div class="divider"></div>
+          <div class="field-row">
+            <label>识别算法</label>
+            <select id="sel-algo">
+              <option value="Triangle">Triangle (三角形)</option>
+              <option value="Pyramid">Pyramid (金字塔)</option>
+            </select>
+          </div>
+          <div class="field-grid">
+            <div><label>角距容差 [deg]</label><input id="num-tol" type="number" step="0.005" min="0.001" value="0.03" /></div>
+            <div><label>最大星数 (0=不限)</label><input id="num-max-stars" type="number" step="1" min="0" value="50" /></div>
+          </div>
+          <div class="field-row">
+            <label>最大组合数 (0=不限)</label>
+            <input id="num-max-patterns" type="number" step="100" min="0" value="0" />
+          </div>
+          <button id="btn-identify" class="btn btn-primary full-width">开始几何识别</button>
+        </div>
+      </details>
+
+      <!-- 5. 图层与直方图拉伸 -->
+      <details class="panel">
+        <summary class="panel-title">5. 图层、直方图与预设</summary>
+        <div class="panel-body">
+          <div class="checks-grid">
+            <label class="check-row"><input id="chk-layer-roi" type="checkbox" checked /> ROI 框</label>
+            <label class="check-row"><input id="chk-layer-det" type="checkbox" checked /> 提取星点</label>
+            <label class="check-row"><input id="chk-layer-lines" type="checkbox" checked /> 匹配连线</label>
+            <label class="check-row"><input id="chk-layer-reproj" type="checkbox" checked /> 重投影星点</label>
+            <label class="check-row"><input id="chk-layer-labels" type="checkbox" /> 编号/星号标签</label>
+          </div>
+          <div class="divider"></div>
+          <canvas id="hist-canvas" width="260" height="72"></canvas>
+          <div class="field-grid">
+            <div><label>黑场分位 %</label><input id="num-lo-pct" type="number" step="0.5" min="0" max="99" value="2.0" /></div>
+            <div><label>白场分位 %</label><input id="num-hi-pct" type="number" step="0.1" min="1" max="100" value="99.8" /></div>
+          </div>
+          <button id="btn-apply-stretch" class="btn btn-secondary full-width">应用对比度拉伸</button>
+          <div class="divider"></div>
+          <div class="row-gap">
+            <button id="btn-export-preset" class="btn btn-ghost btn-sm">导出预设 JSON</button>
+            <label class="btn btn-ghost btn-sm btn-file">
+              导入预设
+              <input id="file-preset-import" type="file" accept=".json" hidden />
+            </label>
+          </div>
+        </div>
+      </details>
+    </aside>
+
+    <!-- 中央图像画布 -->
+    <section class="viewport-wrap">
+      <div class="canvas-container" id="canvas-container">
+        <canvas id="star-canvas"></canvas>
+        <div id="empty-hint" class="empty-hint">
+          <p>拖拽或从左侧打开星图（支持 8/16-bit TIFF、PNG、JPG）</p>
+        </div>
+      </div>
+      <footer class="statusbar">
+        <span id="status-source">来源: —</span>
+        <span id="status-pixel">鼠标像素读数: —</span>
+        <span id="status-zoom">缩放: 100%</span>
+      </footer>
+    </section>
+
+    <!-- 右侧明细标签页 -->
+    <aside class="sidebar-right">
+      <div class="tabs">
+        <button class="tab-btn active" data-tab="overview">识别总览</button>
+        <button class="tab-btn" data-tab="stars">星点列表</button>
+        <button class="tab-btn" data-tab="pairs">匹配明细</button>
+      </div>
+      <div id="tab-overview" class="tab-panel active">
+        <div id="overview-content" class="overview-cards">
+          <div class="muted-text">尚未执行识别。</div>
+        </div>
+      </div>
+      <div id="tab-stars" class="tab-panel">
+        <div class="table-wrap">
+          <table class="data-table" id="stars-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>状态</th>
+                <th>X</th>
+                <th>Y</th>
+                <th>SNR</th>
+                <th>面积</th>
+                <th>匹配星号</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+      <div id="tab-pairs" class="tab-panel">
+        <div class="table-wrap">
+          <table class="data-table" id="pairs-table">
+            <thead>
+              <tr>
+                <th>观测对</th>
+                <th>星号对</th>
+                <th>观测角距</th>
+                <th>星表角距</th>
+                <th>残差(")</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- 相机参数配置弹窗 -->
+  <dialog id="camera-modal" class="modal">
+    <form method="dialog" id="camera-form" class="modal-card">
+      <h3>相机内参配置</h3>
+      <div class="field-grid">
+        <div><label>配置名称</label><input id="cam-name" type="text" /></div>
+        <div><label>像元尺寸 [um]</label><input id="cam-pixel-um" type="number" step="0.01" /></div>
+        <div><label>图像宽 [px]</label><input id="cam-width" type="number" step="1" /></div>
+        <div><label>图像高 [px]</label><input id="cam-height" type="number" step="1" /></div>
+        <div><label>焦距 [mm]</label><input id="cam-focal-mm" type="number" step="0.1" /></div>
+        <div><label>径向畸变 eq1</label><input id="cam-eq1" type="number" step="0.001" /></div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" id="btn-cam-cancel" class="btn btn-ghost">取消</button>
+        <button type="submit" class="btn btn-primary">保存配置</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast hidden"></div>
+  <script type="module" src="/static/js/app.js"></script>
+</body>
+</html>

@@ -12,16 +12,16 @@
 - **交互式星点筛选**：提取后可直接在图像上左键点击剔除假星，或 `Ctrl+左键`/锁定模式指定某几颗星用于识别。
 - **观察性全视场重投影**：识别成功后自动将星表全视场恒星重投影为绿色圆圈并统计内点数，供人工目视核验。
 
-## 快速开始（推荐使用 `day-star-flow` Conda 环境）
+## 快速开始（推荐使用 `star-recognition` Conda 环境）
 
 ```powershell
-conda activate day-star-flow
+conda activate star-recognition
 pip install -e ".[gui,dev]"
 python -m pytest -q
 python scripts/launch_gui.py
 ```
 
-Windows 下也可直接双击 `launch_gui.bat` 启动（脚本会自动查找 `day-star-flow` 环境）。
+Windows 下也可直接双击 `launch_gui.bat` 启动（脚本会自动查找 `star-recognition` 环境）。
 
 ## 目录结构
 
