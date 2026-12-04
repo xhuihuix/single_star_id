@@ -175,6 +175,43 @@ def create_app(session: WebSession | None = None) -> FastAPI:
     async def api_watch_stop() -> dict[str, Any]:
         return await watch_service.stop()
 
+    @app.post("/api/watch/lock")
+    async def api_watch_lock(locked: bool = Body(..., embed=True)) -> dict[str, Any]:
+        try:
+            return watch_service.set_locked(locked)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/watch/latest")
+    async def api_watch_latest() -> dict[str, Any]:
+        try:
+            return watch_service.load_pending_frame()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/system/pick_folder")
+    def api_pick_folder() -> dict[str, Any]:
+        """在本机调起系统原生文件夹选择框（便于平板触控选择相机热文件夹）。"""
+        try:
+            import tkinter as tk
+            from tkinter import filedialog
+        except Exception as exc:
+            raise HTTPException(status_code=501, detail=f"当前环境不支持原生文件夹选择框: {exc}") from exc
+
+        try:
+            root = tk.Tk()
+            try:
+                root.withdraw()
+                root.attributes("-topmost", True)
+                root.update_idletasks()
+                folder = filedialog.askdirectory(parent=root, title="选择相机热文件夹")
+            finally:
+                root.destroy()
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"无法打开文件夹选择框: {exc}") from exc
+
+        return {"folder": folder or None, "cancelled": not bool(folder)}
+
     @app.get("/api/presets/export")
     def api_export_preset() -> dict[str, Any]:
         return sess.export_preset()

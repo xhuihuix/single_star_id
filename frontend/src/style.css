@@ -1,0 +1,114 @@
+@import "tailwindcss";
+@import "nouislider/dist/nouislider.css";
+@plugin "daisyui";
+
+@theme inline {
+  --color-ui-muted: var(--ssid-muted);
+}
+
+:root,
+[data-theme="oled-dark"] {
+  --ssid-bg: #000000;
+  --ssid-surface: rgba(16, 20, 30, 0.84);
+  --ssid-surface-solid: #10141e;
+  --ssid-border: rgba(255, 255, 255, 0.12);
+  --ssid-text: #eef4ff;
+  --ssid-muted: #b6c4d8;
+  --ssid-accent: #3b82f6;
+  --ssid-ok: #22c55e;
+  --ssid-warn: #f59e0b;
+  --ssid-err: #ef4444;
+  --ssid-cyan: #06b6d4;
+}
+
+/* 天文红光护眼模式：保护野外暗适应视力 */
+[data-theme="night-red"] {
+  --ssid-bg: #000000;
+  --ssid-surface: rgba(22, 6, 6, 0.88);
+  --ssid-surface-solid: #160606;
+  --ssid-border: rgba(220, 38, 38, 0.28);
+  --ssid-text: #fca5a5;
+  --ssid-muted: #f3adad;
+  --ssid-accent: #dc2626;
+  --ssid-ok: #ef4444;
+  --ssid-warn: #f97316;
+  --ssid-err: #ff4d4d;
+  --ssid-cyan: #f87171;
+}
+
+[data-theme="oled-dark"],
+[data-theme="night-red"] {
+  color-scheme: dark;
+  --color-base-100: var(--ssid-surface-solid);
+  --color-base-200: #242c39;
+  --color-base-300: #354052;
+  --color-base-content: var(--ssid-text);
+}
+
+.input::placeholder {
+  color: var(--ssid-muted);
+  opacity: 1;
+}
+
+html,
+body,
+#app {
+  width: 100%;
+  height: 100dvh;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: var(--ssid-bg);
+  color: var(--ssid-text);
+  -webkit-tap-highlight-color: transparent;
+}
+
+[data-theme="night-red"] #app {
+  filter: grayscale(1) sepia(1) hue-rotate(315deg) saturate(4) brightness(0.65);
+}
+
+.hud-glass {
+  background: var(--ssid-surface);
+  border: 1px solid var(--ssid-border);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.touch-target {
+  min-height: 44px;
+  min-width: 44px;
+}
+
+button {
+  touch-action: manipulation;
+}
+
+/* noUiSlider 深色触控适配 */
+.noUi-target {
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid var(--ssid-border);
+  box-shadow: none;
+  height: 10px;
+  border-radius: 999px;
+}
+
+.noUi-connect {
+  background: var(--ssid-accent);
+}
+
+.noUi-horizontal .noUi-handle {
+  width: 26px;
+  height: 26px;
+  right: -13px;
+  top: -9px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 3px solid var(--ssid-accent);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.6);
+  cursor: grab;
+}
+
+.noUi-handle::before,
+.noUi-handle::after {
+  display: none;
+}

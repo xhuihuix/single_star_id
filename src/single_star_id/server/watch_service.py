@@ -45,24 +45,47 @@ class WatchFolderService:
             self._task = None
         self._scanner = None
         self._session.watch_active = False
+        self._session.watch_locked = False
+        self._session.watch_pending_path = None
         return self._session.get_state()
+
+    def set_locked(self, locked: bool) -> dict[str, Any]:
+        if locked and not self._session.watch_active:
+            raise ValueError("请先启动热文件夹监听")
+        if not locked:
+            self.load_pending_frame()
+        self._session.watch_locked = locked
+        return self._session.get_state()
+
+    def load_pending_frame(self) -> dict[str, Any]:
+        path = self._session.watch_pending_path
+        if path is not None:
+            self._load_frame(path)
+            self._session.watch_pending_path = None
+        return self._session.get_state()
+
+    def _load_frame(self, path: Path) -> None:
+        self._session.open_frame_path(path)
+        opts = self._session.snapshot.input_opts
+        if opts.auto_extract_on_watch:
+            self._session.detect()
+            if opts.auto_identify_on_watch:
+                self._session.identify()
 
     async def _run_loop(self) -> None:
         while self._scanner is not None:
             try:
                 ready = self._scanner.poll_ready_files()
                 if ready:
-                    latest = ready[-1]
-                    self._session.open_frame_path(latest)
-                    opts = self._session.snapshot.input_opts
-                    if opts.auto_extract_on_watch:
-                        self._session.detect()
-                        if opts.auto_identify_on_watch:
-                            self._session.identify()
-                    await self._on_event({
-                        "type": "watch_frame",
-                        "state": self._session.get_state(),
-                    })
+                    if self._session.watch_locked:
+                        self._session.watch_pending_path = ready[-1]
+                        await self._on_event({"type": "watch_pending"})
+                    else:
+                        self._load_frame(ready[-1])
+                        await self._on_event({
+                            "type": "watch_frame",
+                            "state": self._session.get_state(),
+                        })
             except asyncio.CancelledError:
                 raise
             except Exception as exc:

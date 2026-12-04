@@ -86,6 +86,8 @@ class WebSession:
         self._upload_dir = Path(tempfile.mkdtemp(prefix="single_star_id_uploads_"))
         self.watch_active: bool = False
         self.watch_folder: str | None = None
+        self.watch_locked = False
+        self.watch_pending_path: Path | None = None
         self.last_error: str | None = None
 
         self.catalog: StarCatalog = generate_synthetic_catalog(
@@ -510,6 +512,14 @@ class WebSession:
                 raise ValueError(f"Unsupported star state action: {action}")
             return self.get_state()
 
+    def _camera_for_frame(self) -> CameraProfile:
+        profile = self.snapshot.camera
+        if self.frame is not None:
+            h, w = self.frame.shape
+            if (profile.width, profile.height) != (w, h):
+                return replace(profile, width=w, height=h, cx_px=None, cy_px=None)
+        return profile
+
     def identify(self, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         with self._lock:
             if self.frame is None:
@@ -521,24 +531,7 @@ class WebSession:
                 self.detect()
 
             assert self.detection is not None
-            cam_profile = self.snapshot.camera
-            # 若当前帧分辨率与相机配置不一致，自动按当前图像分辨率构建模型以保证光轴与视场一致
-            h, w = self.frame.shape
-            if cam_profile.width != w or cam_profile.height != h:
-                cam_profile = CameraProfile(
-                    name=cam_profile.name,
-                    width=w,
-                    height=h,
-                    pixel_size_um=cam_profile.pixel_size_um,
-                    focal_length_mm=cam_profile.focal_length_mm,
-                    cx_px=None,
-                    cy_px=None,
-                    ep1=cam_profile.ep1,
-                    ep2=cam_profile.ep2,
-                    eq1=cam_profile.eq1,
-                    eq2=cam_profile.eq2,
-                )
-            camera = camera_model_from_profile(cam_profile)
+            camera = camera_model_from_profile(self._camera_for_frame())
             algo_cls = PyramidRecognizer if self.snapshot.algorithm == "Pyramid" else TriangleRecognizer
             recognizer = algo_cls(self.pair_index, cfg=self.snapshot.geometric)
 
@@ -682,19 +675,7 @@ class WebSession:
                 )
                 pair_details: list[dict[str, Any]] = []
                 if rec.accepted and matched_det_idx and matched_star_ids and self.detection is not None:
-                    cam = camera_model_from_profile(
-                        CameraProfile(
-                            name=self.snapshot.camera.name,
-                            width=self.frame.shape[1] if self.frame else self.snapshot.camera.width,
-                            height=self.frame.shape[0] if self.frame else self.snapshot.camera.height,
-                            pixel_size_um=self.snapshot.camera.pixel_size_um,
-                            focal_length_mm=self.snapshot.camera.focal_length_mm,
-                            ep1=self.snapshot.camera.ep1,
-                            ep2=self.snapshot.camera.ep2,
-                            eq1=self.snapshot.camera.eq1,
-                            eq2=self.snapshot.camera.eq2,
-                        )
-                    )
+                    cam = camera_model_from_profile(self._camera_for_frame())
                     seed_xy = self.detection.detections.xy_px[matched_det_idx]
                     seed_rays = pixels_to_unit_rays(seed_xy, cam)
                     id_to_dir = {
@@ -790,6 +771,8 @@ class WebSession:
                 "watch": {
                     "active": self.watch_active,
                     "folder": self.watch_folder,
+                    "locked": self.watch_locked,
+                    "pending": self.watch_pending_path is not None,
                 },
                 "last_error": self.last_error,
             }

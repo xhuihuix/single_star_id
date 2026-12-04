@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import io
-import re
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock
+
 import numpy as np
+import pytest
 from PIL import Image, TiffImagePlugin
 from fastapi.testclient import TestClient
 
@@ -126,6 +128,35 @@ class TestWebServer(unittest.TestCase):
                 self.assertTrue(self.session.watch_active)
         self.assertFalse(self.session.watch_active)
 
+    def test_locked_watch_keeps_current_frame_available_until_requested(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir, self.client as client:
+            folder = Path(tmpdir)
+            current = folder / "current.png"
+            Image.new("L", (32, 32), 41).save(current)
+            state = client.post("/api/frame/open", json={"path": str(current)}).json()
+            fid = state["frame"]["frame_id"]
+
+            with client.websocket_connect("/ws/events") as socket:
+                self.assertEqual(client.post("/api/watch/start", json={"folder": tmpdir}).status_code, 200)
+                locked = client.post("/api/watch/lock", json={"locked": True}).json()
+                self.assertTrue(locked["watch"]["locked"])
+                arriving = folder / "arriving.tmp"
+                Image.new("L", (32, 32), 87).save(arriving, format="PNG")
+                arriving.rename(folder / "arriving.png")
+                self.assertEqual(socket.receive_json()["type"], "watch_pending")
+
+                state = client.get("/api/state").json()
+                self.assertEqual(state["frame"]["frame_id"], fid)
+                self.assertTrue(state["watch"]["pending"])
+                pixel = client.get(f"/api/frame/{fid}/pixel", params={"x": 1, "y": 1})
+                self.assertEqual(pixel.json()["dn"], 41)
+
+                latest = client.post("/api/watch/latest").json()
+                self.assertEqual(latest["frame"]["source_name"], "arriving.png")
+                self.assertTrue(latest["watch"]["locked"])
+                self.assertFalse(latest["watch"]["pending"])
+                self.assertFalse(client.post("/api/watch/stop").json()["watch"]["locked"])
+
     def test_end_to_end_frame_detect_select_identify_and_presets(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             img_path = Path(tmpdir) / "star_test.png"
@@ -205,11 +236,6 @@ class TestWebServer(unittest.TestCase):
             self.assertEqual(red["dn"], 10.0)
 
     def test_camera_focal_input_accepts_calibrated_decimals(self) -> None:
-        html = self.client.get("/").text
-        match = re.search(r'<input[^>]*id="cam-focal-mm"[^>]*>', html)
-        self.assertIsNotNone(match)
-        self.assertIn('step="any"', match.group(0))
-
         r = self.client.post(
             "/api/config", json={"camera": {"focal_length_mm": 18.59044}}
         )
@@ -279,6 +305,26 @@ class TestWebServer(unittest.TestCase):
 
             rerun = self.client.post("/api/identify", json={}).json()
             self.assertFalse(rerun["stale"]["recognition"])
+
+
+@pytest.mark.parametrize("cancelled", [False, True], ids=["selected", "cancelled"])
+def test_pick_folder(monkeypatch, tmp_path, cancelled):
+    import tkinter
+    from tkinter import filedialog
+
+    folder = str(tmp_path / "相机热文件夹")
+    root = Mock()
+    choose = Mock(return_value="" if cancelled else folder)
+    monkeypatch.setattr(tkinter, "Tk", Mock(return_value=root))
+    monkeypatch.setattr(filedialog, "askdirectory", choose)
+
+    with TestClient(create_app(WebSession())) as client:
+        response = client.post("/api/system/pick_folder")
+
+    assert response.status_code == 200
+    assert response.json() == {"folder": None if cancelled else folder, "cancelled": cancelled}
+    choose.assert_called_once()
+    root.destroy.assert_called_once()
 
 
 if __name__ == "__main__":
