@@ -28,7 +28,7 @@ export const api = {
     return res.json();
   },
   getHistogram: (frameId) => reqJson(`/api/frame/${frameId}/histogram`),
-  getPixel: (frameId, x, y) => reqJson(`/api/frame/${frameId}/pixel?x=${encodeURIComponent(x)}&y=${encodeURIComponent(y)}`),
+  getPixel: (frameId, x, y, options = {}) => reqJson(`/api/frame/${frameId}/pixel?x=${encodeURIComponent(x)}&y=${encodeURIComponent(y)}`, options),
   updateConfig: (payload) => reqJson("/api/config", { method: "POST", body: JSON.stringify(payload) }),
   loadCatalog: (payload) => reqJson("/api/catalog/load", { method: "POST", body: JSON.stringify(payload) }),
   detect: (payload = null) => reqJson("/api/detect", { method: "POST", body: payload ? JSON.stringify(payload) : null }),

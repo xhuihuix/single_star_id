@@ -2,28 +2,42 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="color-scheme" content="dark" />
   <title>SingleStarID · 单帧几何星图识别</title>
   <link rel="stylesheet" href="/static/css/style.css" />
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">
-      <span class="brand-dot"></span>
-      <span class="brand-title">SingleStarID</span>
-      <span class="brand-sub">单帧几何星图识别</span>
+    <div class="topbar-start">
+      <button id="btn-toggle-left" class="btn btn-ghost topbar-toggle toggle-left" type="button"
+              aria-label="打开参数面板" aria-controls="sidebar-left" aria-expanded="false">☰ 参数</button>
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <span class="brand-title">SingleStarID</span>
+        <span class="brand-sub">单帧几何星图识别</span>
+      </div>
     </div>
     <div class="topbar-status">
       <span id="ws-badge" class="badge badge-muted">WS 连接中...</span>
       <span id="frame-badge" class="badge badge-muted">未加载图像</span>
       <span id="save-badge" class="badge badge-muted">参数已保存</span>
-      <button id="btn-quick-run" class="btn btn-primary btn-sm" title="一键提取并识别">一键提取 + 识别</button>
+      <button id="btn-toggle-right" class="btn btn-ghost topbar-toggle toggle-right" type="button"
+              aria-label="打开结果面板" aria-controls="sidebar-right" aria-expanded="false">结果</button>
+      <button id="btn-quick-run" class="btn btn-primary btn-sm topbar-quick" type="button" title="一键提取并识别">一键提取 + 识别</button>
     </div>
   </header>
 
+  <div id="drawer-backdrop" class="drawer-backdrop hidden"></div>
+
   <main class="workspace">
     <!-- 左侧控制栏 -->
-    <aside class="sidebar-left">
+    <aside id="sidebar-left" class="sidebar-left" aria-label="参数与输入">
+      <div class="drawer-head">
+        <span class="drawer-title">参数与输入</span>
+        <button id="btn-close-left" class="btn btn-ghost btn-icon drawer-close" type="button" aria-label="关闭参数面板">✕</button>
+      </div>
+
       <!-- 1. 图像输入与热文件夹 -->
       <details class="panel" open>
         <summary class="panel-title">1. 输入与热文件夹</summary>
@@ -33,11 +47,11 @@
               选择本地图像
               <input id="file-upload" type="file" accept=".tif,.tiff,.png,.jpg,.jpeg" hidden />
             </label>
-            <button id="btn-reset-view" class="btn btn-ghost">复位视图</button>
+            <button id="btn-reset-view" class="btn btn-ghost" type="button">复位视图</button>
           </div>
           <div class="input-group">
             <input id="input-frame-path" type="text" placeholder="或输入服务器本地图像路径..." />
-            <button id="btn-open-path" class="btn btn-secondary">打开</button>
+            <button id="btn-open-path" class="btn btn-secondary" type="button">打开</button>
           </div>
           <div class="field-row">
             <label title="切换后立即重新解码当前图像">灰度策略</label>
@@ -52,7 +66,7 @@
           <div class="divider"></div>
           <div class="input-group">
             <input id="input-watch-folder" type="text" placeholder="热文件夹路径 (EOS Utility)" />
-            <button id="btn-watch-toggle" class="btn btn-secondary">启动监听</button>
+            <button id="btn-watch-toggle" class="btn btn-secondary" type="button">启动监听</button>
           </div>
           <label class="check-row"><input id="chk-auto-extract" type="checkbox" checked /> 新图到达自动提取</label>
           <label class="check-row"><input id="chk-auto-identify" type="checkbox" /> 新图到达自动识别</label>
@@ -65,8 +79,8 @@
         <div class="panel-body">
           <div id="camera-summary" class="info-box">相机: —</div>
           <div class="row-gap">
-            <button id="btn-open-camera-modal" class="btn btn-secondary">配置相机参数</button>
-            <button id="btn-apply-exif" class="btn btn-ghost" disabled>应用 EXIF 焦距</button>
+            <button id="btn-open-camera-modal" class="btn btn-secondary" type="button">配置相机参数</button>
+            <button id="btn-apply-exif" class="btn btn-ghost" type="button" disabled>应用 EXIF 焦距</button>
           </div>
           <div class="divider"></div>
           <div id="catalog-summary" class="info-box">星表: —</div>
@@ -82,11 +96,11 @@
             <input id="input-mat-index" type="text" placeholder=".mat 星对索引路径 (可选)" />
           </div>
           <div class="field-grid">
-            <div><label>索引极限星等</label><input id="num-idx-mag" type="number" step="any" value="5.5" /></div>
-            <div><label>最大角距 [deg]</label><input id="num-idx-ang" type="number" step="any" value="30" /></div>
+            <div><label>索引极限星等</label><input id="num-idx-mag" type="number" inputmode="decimal" step="any" value="5.5" /></div>
+            <div><label>最大角距 [deg]</label><input id="num-idx-ang" type="number" inputmode="decimal" step="any" value="30" /></div>
           </div>
           <div id="catalog-dirty" class="dirty-hint hidden">索引参数已修改，需重建索引</div>
-          <button id="btn-reload-catalog" class="btn btn-secondary full-width">加载 / 重建星表索引</button>
+          <button id="btn-reload-catalog" class="btn btn-secondary full-width" type="button">加载 / 重建星表索引</button>
         </div>
       </details>
 
@@ -96,15 +110,15 @@
         <div class="panel-body">
           <div class="row-gap">
             <label class="check-row"><input id="chk-use-roi" type="checkbox" /> 启用矩形 ROI</label>
-            <button id="btn-draw-roi" class="btn btn-ghost btn-sm">框选 ROI</button>
-            <button id="btn-clear-roi" class="btn btn-ghost btn-sm">清除</button>
+            <button id="btn-draw-roi" class="btn btn-ghost btn-sm" type="button">框选 ROI</button>
+            <button id="btn-clear-roi" class="btn btn-ghost btn-sm" type="button">清除</button>
           </div>
           <div id="roi-summary" class="muted-text">ROI: 全图</div>
           <div class="field-grid">
-            <div><label>SNR 阈值</label><input id="num-snr" type="number" step="any" min="0.5" value="4.0" /></div>
-            <div><label>最小面积 [px]</label><input id="num-min-area" type="number" step="1" min="1" value="2" /></div>
+            <div><label>SNR 阈值</label><input id="num-snr" type="number" inputmode="decimal" step="any" min="0.5" value="4.0" /></div>
+            <div><label>最小面积 [px]</label><input id="num-min-area" type="number" inputmode="numeric" step="1" min="1" value="2" /></div>
           </div>
-          <button id="btn-detect" class="btn btn-primary full-width">提取星点</button>
+          <button id="btn-detect" class="btn btn-primary full-width" type="button">提取星点</button>
         </div>
       </details>
 
@@ -122,8 +136,8 @@
             </select>
           </div>
           <div class="row-gap">
-            <button id="btn-reset-stars" class="btn btn-ghost btn-sm">重置星点状态</button>
-            <button id="btn-export-csv" class="btn btn-ghost btn-sm">导出 CSV</button>
+            <button id="btn-reset-stars" class="btn btn-ghost btn-sm" type="button">重置星点状态</button>
+            <button id="btn-export-csv" class="btn btn-ghost btn-sm" type="button">导出 CSV</button>
           </div>
           <div class="divider"></div>
           <div class="field-row">
@@ -134,14 +148,14 @@
             </select>
           </div>
           <div class="field-grid">
-            <div><label>角距容差 [deg]</label><input id="num-tol" type="number" step="any" min="0.001" value="0.03" /></div>
-            <div><label>最大星数 (0=不限)</label><input id="num-max-stars" type="number" step="1" min="0" value="50" /></div>
+            <div><label>角距容差 [deg]</label><input id="num-tol" type="number" inputmode="decimal" step="any" min="0.001" value="0.03" /></div>
+            <div><label>最大星数 (0=不限)</label><input id="num-max-stars" type="number" inputmode="numeric" step="1" min="0" value="50" /></div>
           </div>
           <div class="field-row">
             <label>最大组合数 (0=不限)</label>
-            <input id="num-max-patterns" type="number" step="100" min="0" value="0" />
+            <input id="num-max-patterns" type="number" inputmode="numeric" step="100" min="0" value="0" />
           </div>
-          <button id="btn-identify" class="btn btn-primary full-width">开始几何识别</button>
+          <button id="btn-identify" class="btn btn-primary full-width" type="button">开始几何识别</button>
         </div>
       </details>
 
@@ -159,13 +173,13 @@
           <div class="divider"></div>
           <canvas id="hist-canvas" width="260" height="72"></canvas>
           <div class="field-grid">
-            <div><label>黑场分位 %</label><input id="num-lo-pct" type="number" step="any" min="0" max="99" value="2.0" /></div>
-            <div><label>白场分位 %</label><input id="num-hi-pct" type="number" step="any" min="1" max="100" value="99.8" /></div>
+            <div><label>黑场分位 %</label><input id="num-lo-pct" type="number" inputmode="decimal" step="any" min="0" max="99" value="2.0" /></div>
+            <div><label>白场分位 %</label><input id="num-hi-pct" type="number" inputmode="decimal" step="any" min="1" max="100" value="99.8" /></div>
           </div>
-          <button id="btn-apply-stretch" class="btn btn-secondary full-width">应用对比度拉伸</button>
+          <button id="btn-apply-stretch" class="btn btn-secondary full-width" type="button">应用对比度拉伸</button>
           <div class="divider"></div>
           <div class="row-gap">
-            <button id="btn-export-preset" class="btn btn-ghost btn-sm">导出预设 JSON</button>
+            <button id="btn-export-preset" class="btn btn-ghost btn-sm" type="button">导出预设 JSON</button>
             <label class="btn btn-ghost btn-sm btn-file">
               导入预设
               <input id="file-preset-import" type="file" accept=".json" hidden />
@@ -179,27 +193,42 @@
     <section class="viewport-wrap">
       <div id="stale-banner" class="stale-banner hidden">
         <span id="stale-text">参数已变更，当前结果可能过期</span>
-        <button id="btn-stale-rerun" class="btn btn-secondary btn-sm" data-action="identify">重新识别</button>
+        <button id="btn-stale-rerun" class="btn btn-secondary btn-sm" type="button" data-action="identify">重新识别</button>
       </div>
       <div class="canvas-container" id="canvas-container">
         <canvas id="star-canvas"></canvas>
         <div id="empty-hint" class="empty-hint">
-          <p>拖拽或从左侧打开星图（支持 8/16-bit TIFF、PNG、JPG）</p>
+          <p>拖拽星图到此处，或从参数面板打开图像</p>
         </div>
+        <div class="canvas-toolbar" role="toolbar" aria-label="缩放控制">
+          <button id="btn-zoom-out" class="btn btn-ghost btn-icon" type="button" aria-label="缩小">−</button>
+          <span id="zoom-label" class="zoom-label">100%</span>
+          <button id="btn-zoom-in" class="btn btn-ghost btn-icon" type="button" aria-label="放大">+</button>
+          <button id="btn-fit-view" class="btn btn-ghost btn-sm" type="button">适应窗口</button>
+        </div>
+      </div>
+      <div id="action-dock" class="action-dock" role="toolbar" aria-label="主要操作">
+        <button id="btn-dock-detect" class="btn btn-secondary" type="button">提取星点</button>
+        <button id="btn-dock-identify" class="btn btn-secondary" type="button">开始识别</button>
+        <button id="btn-dock-quick" class="btn btn-primary" type="button">一键提取 + 识别</button>
       </div>
       <footer class="statusbar">
         <span id="status-source">来源: —</span>
-        <span id="status-pixel">鼠标像素读数: —</span>
+        <span id="status-pixel">像素读数: —</span>
         <span id="status-zoom">缩放: 100%</span>
       </footer>
     </section>
 
     <!-- 右侧明细标签页 -->
-    <aside class="sidebar-right">
+    <aside id="sidebar-right" class="sidebar-right" aria-label="识别结果">
+      <div class="drawer-head">
+        <span class="drawer-title">识别结果</span>
+        <button id="btn-close-right" class="btn btn-ghost btn-icon drawer-close" type="button" aria-label="关闭结果面板">✕</button>
+      </div>
       <div class="tabs">
-        <button class="tab-btn active" data-tab="overview">识别总览</button>
-        <button class="tab-btn" data-tab="stars">星点列表</button>
-        <button class="tab-btn" data-tab="pairs">匹配明细</button>
+        <button class="tab-btn active" type="button" data-tab="overview">识别总览</button>
+        <button class="tab-btn" type="button" data-tab="stars">星点列表</button>
+        <button class="tab-btn" type="button" data-tab="pairs">匹配明细</button>
       </div>
       <div id="tab-overview" class="tab-panel active">
         <div id="overview-content" class="overview-cards">
@@ -246,15 +275,16 @@
   <!-- 相机参数配置弹窗 -->
   <dialog id="camera-modal" class="modal">
     <form id="camera-form" class="modal-card" novalidate>
+      <button type="button" id="btn-cam-close" class="modal-close btn btn-ghost btn-icon" aria-label="关闭相机配置">✕</button>
       <h3>相机内参配置</h3>
       <div id="cam-error" class="form-error hidden"></div>
       <div class="field-grid">
         <div><label>配置名称</label><input id="cam-name" type="text" /></div>
-        <div><label>像元尺寸 [um]</label><input id="cam-pixel-um" type="number" step="any" min="0.001" /></div>
-        <div><label>图像宽 [px]</label><input id="cam-width" type="number" step="1" min="16" /></div>
-        <div><label>图像高 [px]</label><input id="cam-height" type="number" step="1" min="16" /></div>
-        <div><label>焦距 [mm]</label><input id="cam-focal-mm" type="number" step="any" min="0.001" /></div>
-        <div><label>径向畸变 eq1</label><input id="cam-eq1" type="number" step="any" /></div>
+        <div><label>像元尺寸 [um]</label><input id="cam-pixel-um" type="number" inputmode="decimal" step="any" min="0.001" /></div>
+        <div><label>图像宽 [px]</label><input id="cam-width" type="number" inputmode="numeric" step="1" min="16" /></div>
+        <div><label>图像高 [px]</label><input id="cam-height" type="number" inputmode="numeric" step="1" min="16" /></div>
+        <div><label>焦距 [mm]</label><input id="cam-focal-mm" type="number" inputmode="decimal" step="any" min="0.001" /></div>
+        <div><label>径向畸变 eq1</label><input id="cam-eq1" type="number" inputmode="decimal" step="any" /></div>
       </div>
       <div class="cam-readouts">
         <span>视场 FOV <b id="cam-fov">—</b></span>
@@ -268,11 +298,11 @@
       <details class="advanced-cam">
         <summary>高级参数（主点与切向/高阶畸变）</summary>
         <div class="field-grid">
-          <div><label>cx [px]（留空自动居中）</label><input id="cam-cx" type="number" step="any" /></div>
-          <div><label>cy [px]（留空自动居中）</label><input id="cam-cy" type="number" step="any" /></div>
-          <div><label>切向畸变 ep1</label><input id="cam-ep1" type="number" step="any" /></div>
-          <div><label>切向畸变 ep2</label><input id="cam-ep2" type="number" step="any" /></div>
-          <div><label>径向畸变 eq2</label><input id="cam-eq2" type="number" step="any" /></div>
+          <div><label>cx [px]（留空自动居中）</label><input id="cam-cx" type="number" inputmode="decimal" step="any" /></div>
+          <div><label>cy [px]（留空自动居中）</label><input id="cam-cy" type="number" inputmode="decimal" step="any" /></div>
+          <div><label>切向畸变 ep1</label><input id="cam-ep1" type="number" inputmode="decimal" step="any" /></div>
+          <div><label>切向畸变 ep2</label><input id="cam-ep2" type="number" inputmode="decimal" step="any" /></div>
+          <div><label>径向畸变 eq2</label><input id="cam-eq2" type="number" inputmode="decimal" step="any" /></div>
         </div>
       </details>
       <div class="modal-actions">
@@ -286,7 +316,7 @@
     <div class="busy-card"><span class="spinner"></span><span id="busy-text">处理中…</span></div>
   </div>
 
-  <div id="toast" class="toast hidden"></div>
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
   <script type="module" src="/static/js/app.js"></script>
 </body>
 </html>

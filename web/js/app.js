@@ -4,6 +4,12 @@ import { drawHistogram } from "./histogram.js";
 
 const $ = (id) => document.getElementById(id);
 
+const coarsePointer = Boolean(
+  (window.matchMedia && window.matchMedia("(any-pointer: coarse)").matches) ||
+  navigator.maxTouchPoints > 0
+);
+if (coarsePointer) document.body.classList.add("touch-ui");
+
 let currentState = null;
 let currentHist = null;
 let loadedFrameId = null;
@@ -11,6 +17,7 @@ let loadedFrameRevision = null;
 let catalogDirty = false;
 let configQueue = Promise.resolve();
 let saveBadgeTimer = null;
+let pixelAbort = null;
 
 function showToast(msg, isErr = false) {
   const el = $("toast");
@@ -80,22 +87,37 @@ async function flushConfigSaves() {
   await configQueue;
 }
 
+async function showPixelInfo(x, y) {
+  if (!currentState?.frame) return;
+  const frameId = currentState.frame.frame_id;
+  pixelAbort?.abort();
+  const controller = new AbortController();
+  pixelAbort = controller;
+  try {
+    const p = await api.getPixel(frameId, x, y, { signal: controller.signal });
+    if (p.inside) {
+      const dn = p.dn === null ? "NaN" : Number(p.dn).toPrecision(6);
+      $("status-pixel").textContent = `x=${x.toFixed(1)}, y=${y.toFixed(1)} | 像素[${p.iy}, ${p.ix}] DN=${dn}`;
+    } else {
+      $("status-pixel").textContent = "像素读数: —";
+    }
+  } catch (err) {
+    if (err?.name !== "AbortError") {
+      // 像素读数失败不打断主流程。
+    }
+  } finally {
+    if (pixelAbort === controller) pixelAbort = null;
+  }
+}
+
 const canvasView = new StarCanvasView($("star-canvas"), $("canvas-container"), {
   onZoomChange: (scale) => {
-    $("status-zoom").textContent = `缩放: ${Math.round(scale * 100)}%`;
+    const label = `${Math.round(scale * 100)}%`;
+    $("status-zoom").textContent = `缩放: ${label}`;
+    $("zoom-label").textContent = label;
   },
-  onHoverPixel: async (x, y) => {
-    if (!currentState?.frame) return;
-    try {
-      const p = await api.getPixel(currentState.frame.frame_id, x, y);
-      if (p.inside) {
-        const dn = p.dn === null ? "NaN" : Number(p.dn).toPrecision(6);
-        $("status-pixel").textContent = `x=${x.toFixed(1)}, y=${y.toFixed(1)} | 像素[${p.iy}, ${p.ix}] DN=${dn}`;
-      } else {
-        $("status-pixel").textContent = "鼠标像素读数: —";
-      }
-    } catch (_) {}
-  },
+  onHoverPixel: showPixelInfo,
+  onPixelProbe: showPixelInfo,
   onStarClick: async (index, mode) => {
     const action = mode === "pin" ? "toggle_pin" : "toggle_exclude";
     try {
@@ -192,6 +214,8 @@ async function applyState(state) {
     const revisionChanged = frame.revision !== loadedFrameRevision;
     if (frameChanged || revisionChanged) {
       const keepView = !frameChanged;
+      pixelAbort?.abort();
+      $("status-pixel").textContent = "像素读数: —";
       loadedFrameId = frame.frame_id;
       loadedFrameRevision = frame.revision;
       refreshPreviewImage(keepView);
@@ -478,6 +502,85 @@ function collectConfigPayload() {
   };
 }
 
+async function runDetect() {
+  warnIfCatalogDirty();
+  setBusy(true, "正在提取星点…");
+  try {
+    await flushConfigSaves();
+    const next = await api.detect(collectConfigPayload());
+    applyState(next);
+    return next;
+  } catch (err) {
+    showToast(err.message, true);
+    return null;
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function runIdentify() {
+  warnIfCatalogDirty();
+  setBusy(true, "正在进行几何识别…");
+  try {
+    await flushConfigSaves();
+    const next = await api.identify(collectConfigPayload());
+    applyState(next);
+    if (next.recognition?.accepted) {
+      showToast("几何识别成功");
+    } else if (next.recognition) {
+      showToast("几何识别未通过", true);
+    }
+    return next;
+  } catch (err) {
+    showToast(err.message, true);
+    return null;
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function runQuick() {
+  warnIfCatalogDirty();
+  setBusy(true, "正在提取并识别…");
+  try {
+    await flushConfigSaves();
+    applyState(await api.detect(collectConfigPayload()));
+    const next = await api.identify(collectConfigPayload());
+    applyState(next);
+    if (next.recognition?.accepted) {
+      showToast("提取 + 识别完成");
+    } else {
+      showToast("提取完成，但识别未通过", true);
+    }
+    return next;
+  } catch (err) {
+    showToast(err.message, true);
+    return null;
+  } finally {
+    setBusy(false);
+  }
+}
+
+function setDrawer(side, open) {
+  if (open) {
+    const other = side === "left" ? "right" : "left";
+    document.body.classList.remove(`drawer-${other}-open`);
+    $(`btn-toggle-${other}`)?.setAttribute("aria-expanded", "false");
+  }
+  document.body.classList.toggle(`drawer-${side}-open`, open);
+  $(`btn-toggle-${side}`)?.setAttribute("aria-expanded", String(open));
+
+  const anyOpen =
+    document.body.classList.contains("drawer-left-open") ||
+    document.body.classList.contains("drawer-right-open");
+  $("drawer-backdrop").classList.toggle("hidden", !anyOpen);
+}
+
+function closeDrawers() {
+  setDrawer("left", false);
+  setDrawer("right", false);
+}
+
 function bindUI() {
   // Tabs
   document.querySelectorAll(".tab-btn").forEach((btn) => {
@@ -485,8 +588,42 @@ function bindUI() {
       document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
       document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
       btn.classList.add("active");
-      $(`tab-${btn.dataset.tab}`).classList.add("active");
+      const panel = $(`tab-${btn.dataset.tab}`);
+      panel.classList.add("active");
+      panel.scrollTop = 0;
     });
+  });
+
+  // 抽屉式左右栏
+  $("btn-toggle-left").addEventListener("click", () => {
+    setDrawer("left", !document.body.classList.contains("drawer-left-open"));
+  });
+  $("btn-toggle-right").addEventListener("click", () => {
+    setDrawer("right", !document.body.classList.contains("drawer-right-open"));
+  });
+  $("btn-close-left").addEventListener("click", () => setDrawer("left", false));
+  $("btn-close-right").addEventListener("click", () => setDrawer("right", false));
+  $("drawer-backdrop").addEventListener("click", closeDrawers);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeDrawers();
+  });
+  window.addEventListener("resize", () => {
+    if (window.innerWidth >= 1600) closeDrawers();
+    else if (window.innerWidth >= 1200) setDrawer("left", false);
+  });
+
+  // 缩放控制
+  $("btn-zoom-in").addEventListener("click", () => canvasView.zoomIn());
+  $("btn-zoom-out").addEventListener("click", () => canvasView.zoomOut());
+  $("btn-fit-view").addEventListener("click", () => canvasView.resetView());
+
+  // 软键盘弹出时把输入控件滚到可视区域
+  document.addEventListener("focusin", (e) => {
+    const el = e.target;
+    if (!(el instanceof HTMLElement)) return;
+    if (!el.matches("input, select, textarea")) return;
+    if (!document.body.classList.contains("touch-ui") && window.innerWidth > 1200) return;
+    setTimeout(() => el.scrollIntoView({ block: "center", behavior: "smooth" }), 120);
   });
 
   $("file-upload").addEventListener("change", async (e) => {
@@ -576,7 +713,8 @@ function bindUI() {
   $("btn-draw-roi").addEventListener("click", () => {
     $("sel-click-mode").value = "browse";
     canvasView.setClickMode("draw_roi");
-    showToast("请在图像上按住左键拖拽绘制矩形 ROI");
+    if (window.innerWidth < 1200) setDrawer("left", false);
+    showToast("请在图像上拖拽绘制矩形 ROI");
   });
 
   $("btn-clear-roi").addEventListener("click", async () => {
@@ -604,57 +742,14 @@ function bindUI() {
     window.location.href = "/api/stars/export_csv";
   });
 
-  $("btn-detect").addEventListener("click", async () => {
-    warnIfCatalogDirty();
-    setBusy(true, "正在提取星点…");
-    try {
-      await flushConfigSaves();
-      applyState(await api.detect(collectConfigPayload()));
-    } catch (err) {
-      showToast(err.message, true);
-    } finally {
-      setBusy(false);
-    }
-  });
+  $("btn-detect").addEventListener("click", runDetect);
+  $("btn-dock-detect").addEventListener("click", runDetect);
 
-  $("btn-identify").addEventListener("click", async () => {
-    warnIfCatalogDirty();
-    setBusy(true, "正在进行几何识别…");
-    try {
-      await flushConfigSaves();
-      const next = await api.identify(collectConfigPayload());
-      applyState(next);
-      if (next.recognition?.accepted) {
-        showToast("几何识别成功");
-      } else if (next.recognition) {
-        showToast("几何识别未通过", true);
-      }
-    } catch (err) {
-      showToast(err.message, true);
-    } finally {
-      setBusy(false);
-    }
-  });
+  $("btn-identify").addEventListener("click", runIdentify);
+  $("btn-dock-identify").addEventListener("click", runIdentify);
 
-  $("btn-quick-run").addEventListener("click", async () => {
-    warnIfCatalogDirty();
-    setBusy(true, "正在提取并识别…");
-    try {
-      await flushConfigSaves();
-      await api.detect(collectConfigPayload());
-      const next = await api.identify(collectConfigPayload());
-      applyState(next);
-      if (next.recognition?.accepted) {
-        showToast("提取 + 识别完成");
-      } else {
-        showToast("提取完成，但识别未通过", true);
-      }
-    } catch (err) {
-      showToast(err.message, true);
-    } finally {
-      setBusy(false);
-    }
-  });
+  $("btn-quick-run").addEventListener("click", runQuick);
+  $("btn-dock-quick").addEventListener("click", runQuick);
 
   // 轻量参数：修改后自动保存（change 在失焦/回车时触发，避免每次敲键都请求）
   [
@@ -718,6 +813,10 @@ function bindUI() {
   // 相机弹窗
   $("btn-open-camera-modal").addEventListener("click", openCameraModal);
   $("btn-cam-cancel").addEventListener("click", () => $("camera-modal").close());
+  $("btn-cam-close").addEventListener("click", () => $("camera-modal").close());
+  $("camera-modal").addEventListener("click", (e) => {
+    if (e.target === $("camera-modal")) $("camera-modal").close();
+  });
   $("camera-form").addEventListener("submit", (e) => {
     e.preventDefault();
     saveCameraForm();

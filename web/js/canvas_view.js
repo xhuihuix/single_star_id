@@ -16,11 +16,22 @@ export class StarCanvasView {
     this.clickMode = "browse"; // browse | exclude | pin | draw_roi
     this.selectedStarIdx = null;
 
-    this._dragMode = null; // pan | roi_draw
+    this.coarse = Boolean(
+      (window.matchMedia && window.matchMedia("(any-pointer: coarse)").matches) ||
+      document.body.classList.contains("touch-ui")
+    );
+    this.markerScale = this.coarse ? 1.35 : 1;
+
+    this._pointers = new Map();
+    this._drags = null; // pan | roi_draw | gesture
     this._dragStart = { x: 0, y: 0 };
     this._offsetStart = { x: 0, y: 0 };
+    this._roiStart = null;
     this._roiDraft = null;
+    this._gesture = null;
+    this._tap = null;
     this._hoverTimer = null;
+    this._renderPending = false;
 
     this._bindEvents();
     this.resize();
@@ -28,6 +39,7 @@ export class StarCanvasView {
 
   resize() {
     const rect = this.container.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
     const dpr = window.devicePixelRatio || 1;
     this.canvas.width = Math.max(1, Math.floor(rect.width * dpr));
     this.canvas.height = Math.max(1, Math.floor(rect.height * dpr));
@@ -69,7 +81,7 @@ export class StarCanvasView {
   resetView() {
     if (!this.imgW || !this.imgH) return;
     const rect = this.container.getBoundingClientRect();
-    const pad = 16;
+    const pad = this.coarse ? 20 : 16;
     const sx = (rect.width - pad * 2) / this.imgW;
     const sy = (rect.height - pad * 2) / this.imgH;
     this.scale = Math.max(0.02, Math.min(sx, sy));
@@ -85,6 +97,28 @@ export class StarCanvasView {
     else this.scale = Math.max(this.scale, 4.0);
     this.offsetX = rect.width / 2 - imgX * this.scale;
     this.offsetY = rect.height / 2 - imgY * this.scale;
+    this._notifyZoom();
+    this.render();
+  }
+
+  zoomIn() {
+    this.zoomBy(1.25);
+  }
+
+  zoomOut() {
+    this.zoomBy(1 / 1.25);
+  }
+
+  zoomBy(factor, screenX = null, screenY = null) {
+    if (!this.imgW || !this.imgH) return;
+    const rect = this.container.getBoundingClientRect();
+    const ax = screenX === null ? rect.width / 2 : screenX;
+    const ay = screenY === null ? rect.height / 2 : screenY;
+    const anchor = this.screenToImage(ax, ay);
+    const nextScale = Math.max(0.02, Math.min(40, this.scale * factor));
+    this.scale = nextScale;
+    this.offsetX = ax - anchor.x * nextScale;
+    this.offsetY = ay - anchor.y * nextScale;
     this._notifyZoom();
     this.render();
   }
@@ -107,110 +141,329 @@ export class StarCanvasView {
     if (this.cb.onZoomChange) this.cb.onZoomChange(this.scale);
   }
 
+  _requestRender() {
+    if (this._renderPending) return;
+    this._renderPending = true;
+    requestAnimationFrame(() => {
+      this._renderPending = false;
+      this.render();
+    });
+  }
+
+  _localPoint(e) {
+    const rect = this.canvas.getBoundingClientRect();
+    return {
+      x: e.clientX - rect.left,
+      y: e.clientY - rect.top,
+    };
+  }
+
+  _insideImage(x, y) {
+    return x >= 0 && y >= 0 && x <= this.imgW && y <= this.imgH;
+  }
+
+  _clampRoi(roi) {
+    const x0 = Math.max(0, Math.min(this.imgW, roi.x0));
+    const y0 = Math.max(0, Math.min(this.imgH, roi.y0));
+    const x1 = Math.max(0, Math.min(this.imgW, roi.x0 + roi.width));
+    const y1 = Math.max(0, Math.min(this.imgH, roi.y0 + roi.height));
+    return {
+      x0: Math.min(x0, x1),
+      y0: Math.min(y0, y1),
+      width: Math.max(1, Math.abs(x1 - x0)),
+      height: Math.max(1, Math.abs(y1 - y0)),
+    };
+  }
+
   _bindEvents() {
-    window.addEventListener("resize", () => this.resize());
+    if (window.ResizeObserver) {
+      this._resizeObserver = new ResizeObserver(() => this.resize());
+      this._resizeObserver.observe(this.container);
+    } else {
+      window.addEventListener("resize", () => this.resize());
+    }
+
+    this.canvas.addEventListener("pointerdown", (e) => this._onPointerDown(e));
+    this.canvas.addEventListener("pointermove", (e) => this._onPointerMove(e));
+    this.canvas.addEventListener("pointerup", (e) => this._onPointerUp(e));
+    this.canvas.addEventListener("pointercancel", (e) => this._onPointerCancel(e));
+    this.canvas.addEventListener("lostpointercapture", (e) => this._onLostPointerCapture(e));
+    this.canvas.addEventListener("pointerleave", () => {
+      clearTimeout(this._hoverTimer);
+    });
 
     this.canvas.addEventListener("wheel", (e) => {
       if (!this.img) return;
       e.preventDefault();
-      const rect = this.canvas.getBoundingClientRect();
-      const mx = e.clientX - rect.left;
-      const my = e.clientY - rect.top;
+      const p = this._localPoint(e);
       const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
-      const nextScale = Math.max(0.02, Math.min(40, this.scale * factor));
-      const ix = (mx - this.offsetX) / this.scale;
-      const iy = (my - this.offsetY) / this.scale;
-      this.scale = nextScale;
-      this.offsetX = mx - ix * this.scale;
-      this.offsetY = my - iy * this.scale;
-      this._notifyZoom();
-      this.render();
+      this.zoomBy(factor, p.x, p.y);
     }, { passive: false });
-
-    this.canvas.addEventListener("mousedown", (e) => {
-      if (!this.img) return;
-      const rect = this.canvas.getBoundingClientRect();
-      const sx = e.clientX - rect.left;
-      const sy = e.clientY - rect.top;
-
-      if (e.button === 1 || e.button === 2 || (e.button === 0 && this.clickMode === "browse")) {
-        this._dragMode = "pan";
-        this._dragStart = { x: sx, y: sy };
-        this._offsetStart = { x: this.offsetX, y: this.offsetY };
-        this.canvas.style.cursor = "grabbing";
-        return;
-      }
-
-      if (e.button === 0 && this.clickMode === "draw_roi") {
-        const pt = this.screenToImage(sx, sy);
-        this._dragMode = "roi_draw";
-        this._dragStart = pt;
-        this._roiDraft = { x0: pt.x, y0: pt.y, width: 1, height: 1 };
-        return;
-      }
-
-      if (e.button === 0 && (this.clickMode === "exclude" || this.clickMode === "pin")) {
-        const idx = this._pickStar(sx, sy);
-        if (idx !== null && this.cb.onStarClick) {
-          this.cb.onStarClick(idx, this.clickMode);
-        }
-      }
-    });
-
-    window.addEventListener("mousemove", (e) => {
-      if (!this.img) return;
-      const rect = this.canvas.getBoundingClientRect();
-      const sx = e.clientX - rect.left;
-      const sy = e.clientY - rect.top;
-
-      if (this._dragMode === "pan") {
-        this.offsetX = this._offsetStart.x + (sx - this._dragStart.x);
-        this.offsetY = this._offsetStart.y + (sy - this._dragStart.y);
-        this.render();
-        return;
-      }
-
-      if (this._dragMode === "roi_draw") {
-        const pt = this.screenToImage(sx, sy);
-        const x0 = Math.min(this._dragStart.x, pt.x);
-        const y0 = Math.min(this._dragStart.y, pt.y);
-        const w = Math.max(1, Math.abs(pt.x - this._dragStart.x));
-        const h = Math.max(1, Math.abs(pt.y - this._dragStart.y));
-        this._roiDraft = { x0, y0, width: w, height: h };
-        this.render();
-        return;
-      }
-
-      if (sx >= 0 && sy >= 0 && sx <= rect.width && sy <= rect.height && this.cb.onHoverPixel) {
-        const pt = this.screenToImage(sx, sy);
-        clearTimeout(this._hoverTimer);
-        this._hoverTimer = setTimeout(() => this.cb.onHoverPixel(pt.x, pt.y), 40);
-      }
-    });
-
-    window.addEventListener("mouseup", () => {
-      if (this._dragMode === "pan") {
-        this._dragMode = null;
-        this.setClickMode(this.clickMode);
-      } else if (this._dragMode === "roi_draw") {
-        this._dragMode = null;
-        const finished = this._roiDraft;
-        this._roiDraft = null;
-        if (finished && finished.width >= 4 && finished.height >= 4 && this.cb.onRoiFinished) {
-          this.cb.onRoiFinished(finished);
-        }
-        this.render();
-      }
-    });
 
     this.canvas.addEventListener("dblclick", () => this.resetView());
     this.canvas.addEventListener("contextmenu", (e) => e.preventDefault());
   }
 
-  _pickStar(sx, sy) {
+  _onPointerDown(e) {
+    if (!this.img) return;
+    if (e.pointerType === "mouse" && ![0, 1, 2].includes(e.button)) return;
+
+    e.preventDefault();
+    try {
+      this.canvas.setPointerCapture(e.pointerId);
+    } catch (_) {}
+
+    const p = this._localPoint(e);
+    this._pointers.set(e.pointerId, {
+      x: p.x,
+      y: p.y,
+      pointerType: e.pointerType,
+      button: e.button,
+    });
+
+    if (this._pointers.size >= 2) {
+      this._beginGesture();
+      return;
+    }
+
+    const touchLike = e.pointerType !== "mouse";
+
+    if (e.button === 1 || e.button === 2 || (e.button === 0 && this.clickMode === "browse")) {
+      this._startPan(p);
+      this._startTap(p, e.pointerId, e.pointerType);
+      return;
+    }
+
+    if (e.button === 0 && this.clickMode === "draw_roi") {
+      const ip = this.screenToImage(p.x, p.y);
+      this._drags = "roi_draw";
+      this._roiStart = { x: ip.x, y: ip.y };
+      this._roiDraft = this._clampRoi({ x0: ip.x, y0: ip.y, width: 0, height: 0 });
+      this._tap = null;
+      this._requestRender();
+      return;
+    }
+
+    if (e.button === 0 && (this.clickMode === "exclude" || this.clickMode === "pin")) {
+      if (touchLike) this._startPan(p);
+      this._startTap(p, e.pointerId, e.pointerType);
+    }
+  }
+
+  _startPan(p) {
+    this._drags = "pan";
+    this._dragStart = { x: p.x, y: p.y };
+    this._offsetStart = { x: this.offsetX, y: this.offsetY };
+    this.canvas.style.cursor = "grabbing";
+  }
+
+  _startTap(p, pointerId, pointerType) {
+    this._tap = {
+      pointerId,
+      pointerType,
+      x: p.x,
+      y: p.y,
+      time: performance.now(),
+      moved: false,
+    };
+  }
+
+  _beginGesture() {
+    const points = Array.from(this._pointers.values()).slice(0, 2);
+    if (points.length < 2) return;
+    const mid = {
+      x: (points[0].x + points[1].x) / 2,
+      y: (points[0].y + points[1].y) / 2,
+    };
+    const dist = Math.max(1, Math.hypot(
+      points[0].x - points[1].x,
+      points[0].y - points[1].y
+    ));
+    this._gesture = {
+      startDist: dist,
+      startScale: this.scale,
+      anchor: this.screenToImage(mid.x, mid.y),
+    };
+    this._drags = "gesture";
+    this._tap = null;
+    this._roiDraft = null;
+    this.canvas.style.cursor = "grabbing";
+  }
+
+  _onPointerMove(e) {
+    if (!this.img) return;
+    const p = this._localPoint(e);
+    const tracked = this._pointers.get(e.pointerId);
+    if (tracked) {
+      tracked.x = p.x;
+      tracked.y = p.y;
+    }
+
+    if (this._gesture && this._pointers.size >= 2) {
+      e.preventDefault();
+      const points = Array.from(this._pointers.values()).slice(0, 2);
+      const mid = {
+        x: (points[0].x + points[1].x) / 2,
+        y: (points[0].y + points[1].y) / 2,
+      };
+      const dist = Math.max(1, Math.hypot(
+        points[0].x - points[1].x,
+        points[0].y - points[1].y
+      ));
+      const nextScale = Math.max(
+        0.02,
+        Math.min(40, this._gesture.startScale * (dist / this._gesture.startDist))
+      );
+      this.scale = nextScale;
+      this.offsetX = mid.x - this._gesture.anchor.x * nextScale;
+      this.offsetY = mid.y - this._gesture.anchor.y * nextScale;
+      this._notifyZoom();
+      this._requestRender();
+      return;
+    }
+
+    if (this._drags === "pan") {
+      e.preventDefault();
+      const dx = p.x - this._dragStart.x;
+      const dy = p.y - this._dragStart.y;
+      if (this._tap && Math.hypot(dx, dy) > 10) this._tap.moved = true;
+      this.offsetX = this._offsetStart.x + dx;
+      this.offsetY = this._offsetStart.y + dy;
+      this._requestRender();
+      return;
+    }
+
+    if (this._drags === "roi_draw") {
+      e.preventDefault();
+      const ip = this.screenToImage(p.x, p.y);
+      this._roiDraft = this._clampRoi({
+        x0: this._roiStart.x,
+        y0: this._roiStart.y,
+        width: ip.x - this._roiStart.x,
+        height: ip.y - this._roiStart.y,
+      });
+      this._requestRender();
+      return;
+    }
+
+    if (
+      this._pointers.size === 0 &&
+      (e.pointerType === "mouse" || e.pointerType === "pen") &&
+      p.x >= 0 && p.y >= 0 &&
+      p.x <= this.canvas.clientWidth && p.y <= this.canvas.clientHeight
+    ) {
+      const ip = this.screenToImage(p.x, p.y);
+      if (!this._insideImage(ip.x, ip.y)) return;
+      clearTimeout(this._hoverTimer);
+      this._hoverTimer = setTimeout(() => {
+        if (this.cb.onHoverPixel) this.cb.onHoverPixel(ip.x, ip.y);
+      }, 100);
+    }
+  }
+
+  _onPointerUp(e) {
+    const p = this._localPoint(e);
+    const drag = this._drags;
+    const tap = this._tap;
+
+    this._pointers.delete(e.pointerId);
+    try {
+      this.canvas.releasePointerCapture(e.pointerId);
+    } catch (_) {}
+
+    if (this._gesture) {
+      if (this._pointers.size < 2) {
+        this._gesture = null;
+        this._drags = null;
+        this._tap = null;
+        this.setClickMode(this.clickMode);
+        this._requestRender();
+      }
+      return;
+    }
+
+    if (drag === "roi_draw") {
+      const finished = this._roiDraft;
+      this._roiDraft = null;
+      this._drags = null;
+      if (
+        finished &&
+        finished.width * this.scale >= 12 &&
+        finished.height * this.scale >= 12 &&
+        this.cb.onRoiFinished
+      ) {
+        this.cb.onRoiFinished(finished);
+      }
+      this._requestRender();
+      return;
+    }
+
+    if (drag === "pan") {
+      this._drags = null;
+      this.setClickMode(this.clickMode);
+      if (tap && !tap.moved && performance.now() - tap.time < 350) {
+        this._handleTap(p, tap.pointerType);
+      }
+      this._tap = null;
+      this._requestRender();
+      return;
+    }
+
+    if (tap && !tap.moved && performance.now() - tap.time < 350) {
+      this._handleTap(p, tap.pointerType);
+    }
+    this._tap = null;
+  }
+
+  _onPointerCancel(e) {
+    this._pointers.delete(e.pointerId);
+    if (this._pointers.size === 0) {
+      this._drags = null;
+      this._gesture = null;
+      this._tap = null;
+      this._roiDraft = null;
+      this.setClickMode(this.clickMode);
+      this._requestRender();
+    }
+  }
+
+  _onLostPointerCapture(e) {
+    this._pointers.delete(e.pointerId);
+    if (this._pointers.size === 0) {
+      this._gesture = null;
+      this._drags = null;
+      this._tap = null;
+      this._roiDraft = null;
+      this.setClickMode(this.clickMode);
+      this._requestRender();
+    }
+  }
+
+  _handleTap(p, pointerType) {
+    const tolerance = pointerType === "mouse" ? 14 : (this.coarse ? 28 : 26);
+
+    if (this.clickMode === "exclude" || this.clickMode === "pin") {
+      const idx = this._pickStar(p.x, p.y, tolerance);
+      if (idx !== null && this.cb.onStarClick) {
+        this.cb.onStarClick(idx, this.clickMode);
+        return;
+      }
+    }
+
+    const ip = this.screenToImage(p.x, p.y);
+    if (!this._insideImage(ip.x, ip.y)) return;
+
+    if (this.cb.onPixelProbe) {
+      this.cb.onPixelProbe(ip.x, ip.y);
+    } else if (this.cb.onHoverPixel) {
+      this.cb.onHoverPixel(ip.x, ip.y);
+    }
+  }
+
+  _pickStar(sx, sy, tolerance = 14) {
     const stars = this.state?.stars || [];
     let bestIdx = null;
-    let bestDist = 14; // 14px 屏幕点击容差
+    let bestDist = tolerance;
     for (const s of stars) {
       const p = this.imageToScreen(s.x, s.y);
       const d = Math.hypot(p.x - sx, p.y - sy);
@@ -238,6 +491,7 @@ export class StarCanvasView {
     const view = this.state?.config?.view || {};
     const stars = this.state?.stars || [];
     const rec = this.state?.recognition || null;
+    const ms = this.markerScale;
 
     // 1. ROI 矩形框
     const activeRoi = this._roiDraft || (this.state?.config?.use_roi ? this.state?.config?.roi : null);
@@ -245,7 +499,7 @@ export class StarCanvasView {
       const tl = this.imageToScreen(activeRoi.x0 - 0.5, activeRoi.y0 - 0.5);
       ctx.save();
       ctx.strokeStyle = this._roiDraft ? "#38bdf8" : "#f59e0b";
-      ctx.lineWidth = 1.6;
+      ctx.lineWidth = this._roiDraft ? 2.2 : 1.6;
       ctx.setLineDash([6, 4]);
       ctx.strokeRect(tl.x, tl.y, activeRoi.width * this.scale, activeRoi.height * this.scale);
       ctx.restore();
@@ -259,12 +513,12 @@ export class StarCanvasView {
       for (const rs of rec.reprojection.stars) {
         const p = this.imageToScreen(rs.x, rs.y);
         ctx.beginPath();
-        ctx.arc(p.x, p.y, 9, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, 9 * ms, 0, Math.PI * 2);
         ctx.stroke();
         if (view.show_labels) {
           ctx.fillStyle = "#86efac";
-          ctx.font = "10px monospace";
-          ctx.fillText(`HIP ${rs.star_id}`, p.x + 11, p.y + 3);
+          ctx.font = `${Math.round(10 * ms)}px monospace`;
+          ctx.fillText(`HIP ${rs.star_id}`, p.x + 11 * ms, p.y + 3);
         }
       }
       ctx.restore();
@@ -296,41 +550,41 @@ export class StarCanvasView {
         const p = this.imageToScreen(s.x, s.y);
         if (s.state === "excluded") {
           ctx.strokeStyle = "#ef4444";
-          ctx.lineWidth = 1.6;
+          ctx.lineWidth = 1.8;
           ctx.beginPath();
-          ctx.moveTo(p.x - 5, p.y - 5);
-          ctx.lineTo(p.x + 5, p.y + 5);
-          ctx.moveTo(p.x + 5, p.y - 5);
-          ctx.lineTo(p.x - 5, p.y + 5);
+          ctx.moveTo(p.x - 5 * ms, p.y - 5 * ms);
+          ctx.lineTo(p.x + 5 * ms, p.y + 5 * ms);
+          ctx.moveTo(p.x + 5 * ms, p.y - 5 * ms);
+          ctx.lineTo(p.x - 5 * ms, p.y + 5 * ms);
           ctx.stroke();
         } else if (s.state === "pinned") {
           ctx.strokeStyle = "#06b6d4";
-          ctx.lineWidth = 1.8;
+          ctx.lineWidth = 2;
           ctx.beginPath();
-          ctx.moveTo(p.x, p.y - 7);
-          ctx.lineTo(p.x + 7, p.y);
-          ctx.lineTo(p.x, p.y + 7);
-          ctx.lineTo(p.x - 7, p.y);
+          ctx.moveTo(p.x, p.y - 7 * ms);
+          ctx.lineTo(p.x + 7 * ms, p.y);
+          ctx.lineTo(p.x, p.y + 7 * ms);
+          ctx.lineTo(p.x - 7 * ms, p.y);
           ctx.closePath();
           ctx.stroke();
         } else {
           ctx.strokeStyle = "#facc15";
-          ctx.lineWidth = 1.5;
+          ctx.lineWidth = 1.7;
           ctx.beginPath();
-          ctx.arc(p.x, p.y, 6, 0, Math.PI * 2);
+          ctx.arc(p.x, p.y, 6 * ms, 0, Math.PI * 2);
           ctx.stroke();
         }
 
         if (this.selectedStarIdx === s.index) {
           ctx.strokeStyle = "#ec4899";
-          ctx.lineWidth = 2;
-          ctx.strokeRect(p.x - 10, p.y - 10, 20, 20);
+          ctx.lineWidth = 2.2;
+          ctx.strokeRect(p.x - 10 * ms, p.y - 10 * ms, 20 * ms, 20 * ms);
         }
 
         if (view.show_labels) {
           ctx.fillStyle = "#fde68a";
-          ctx.font = "10px monospace";
-          ctx.fillText(`#${s.rank}`, p.x + 8, p.y - 6);
+          ctx.font = `${Math.round(10 * ms)}px monospace`;
+          ctx.fillText(`#${s.rank}`, p.x + 8 * ms, p.y - 6 * ms);
         }
       }
       ctx.restore();
