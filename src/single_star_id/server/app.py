@@ -224,8 +224,21 @@ def launch_web(
     """启动本地 Web 服务并打开默认浏览器。"""
     target_port = port or _pick_free_port(host)
     url = f"http://{host}:{target_port}/"
+    server = uvicorn.Server(
+        uvicorn.Config(create_app(), host=host, port=target_port, log_level="info")
+    )
+    stopped = threading.Event()
+
+    def open_when_ready() -> None:
+        while not stopped.wait(0.05):
+            if server.started:
+                webbrowser.open(url)
+                return
+
     if open_browser:
-        # 延迟 0.6s 打开浏览器，等待 uvicorn 监听就绪
-        threading.Timer(0.6, lambda: webbrowser.open(url)).start()
-    uvicorn.run(create_app(), host=host, port=target_port, log_level="info")
+        threading.Thread(target=open_when_ready, daemon=True).start()
+    try:
+        server.run()
+    finally:
+        stopped.set()
     return 0
