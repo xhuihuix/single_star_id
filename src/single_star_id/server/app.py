@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 import uvicorn
 
+from .param_store import default_settings_path
 from .session import WebSession
 from .watch_service import WatchFolderService
 
@@ -32,7 +33,7 @@ def _resolve_web_dir() -> Path:
 
 def create_app(session: WebSession | None = None) -> FastAPI:
     """构建 FastAPI 应用实例（支持注入测试会话）。"""
-    sess = session or WebSession()
+    sess = session or WebSession(settings_path=default_settings_path())
     clients: set[WebSocket] = set()
 
     async def broadcast(event: dict[str, Any]) -> None:

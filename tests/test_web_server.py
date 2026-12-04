@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -182,6 +183,102 @@ class TestWebServer(unittest.TestCase):
             preset = r_exp.json()
             r_imp = self.client.post("/api/presets/import", json=preset)
             self.assertEqual(r_imp.status_code, 200)
+
+    def test_gray_mode_switch_reloads_current_frame(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            img_path = Path(tmpdir) / "rgb.png"
+            Image.new("RGB", (4, 4), (10, 200, 30)).save(img_path)
+
+            opened = self.client.post("/api/frame/open", json={"path": str(img_path)}).json()
+            fid = opened["frame"]["frame_id"]
+            revision = opened["frame"]["revision"]
+            green = self.client.get(f"/api/frame/{fid}/pixel", params={"x": 1, "y": 1}).json()
+            self.assertEqual(green["dn"], 200.0)
+
+            switched = self.client.post(
+                "/api/config", json={"input_opts": {"gray_mode": "red"}}
+            ).json()
+            self.assertEqual(switched["config"]["input_opts"]["gray_mode"], "red")
+            self.assertEqual(switched["frame"]["gray_mode"], "red")
+            self.assertGreater(switched["frame"]["revision"], revision)
+            red = self.client.get(f"/api/frame/{fid}/pixel", params={"x": 1, "y": 1}).json()
+            self.assertEqual(red["dn"], 10.0)
+
+    def test_camera_focal_input_accepts_calibrated_decimals(self) -> None:
+        html = self.client.get("/").text
+        match = re.search(r'<input[^>]*id="cam-focal-mm"[^>]*>', html)
+        self.assertIsNotNone(match)
+        self.assertIn('step="any"', match.group(0))
+
+        r = self.client.post(
+            "/api/config", json={"camera": {"focal_length_mm": 18.59044}}
+        )
+        self.assertEqual(r.status_code, 200)
+        self.assertAlmostEqual(r.json()["config"]["camera"]["focal_length_mm"], 18.59044)
+
+    def test_invalid_camera_parameters_return_400(self) -> None:
+        r = self.client.post("/api/config", json={"camera": {"width": 4}})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("相机参数无效", r.json()["detail"])
+
+    def test_catalog_index_angle_persists_in_state(self) -> None:
+        r = self.client.post(
+            "/api/catalog/load",
+            json={
+                "kind": "synthetic",
+                "synthetic_stars": 500,
+                "index_max_mag": 5.5,
+                "index_max_angle_deg": 42.5,
+            },
+        )
+        self.assertEqual(r.status_code, 200)
+        state = r.json()
+        self.assertEqual(state["config"]["catalog"]["index_max_angle_deg"], 42.5)
+        self.assertAlmostEqual(state["catalog_info"]["max_angle_deg"], 42.5)
+
+    def test_settings_persist_across_session_restart(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            settings_path = Path(tmpdir) / "settings.json"
+            first = WebSession(settings_path=settings_path)
+            first.update_config({
+                "camera": {"focal_length_mm": 18.59044},
+                "algorithm": "Pyramid",
+                "detection": {"threshold_snr": 3.25, "min_area_px": 3},
+                "input_opts": {"gray_mode": "red"},
+            })
+            first.load_catalog({
+                "kind": "synthetic",
+                "synthetic_stars": 500,
+                "index_max_mag": 5.5,
+                "index_max_angle_deg": 32.5,
+            })
+
+            second = WebSession(settings_path=settings_path)
+            self.assertAlmostEqual(second.snapshot.camera.focal_length_mm, 18.59044)
+            self.assertEqual(second.snapshot.algorithm, "Pyramid")
+            self.assertEqual(second.snapshot.detection.threshold_snr, 3.25)
+            self.assertEqual(second.snapshot.input_opts.gray_mode, "red")
+            self.assertEqual(second.snapshot.catalog.index_max_angle_deg, 32.5)
+            self.assertEqual(int(second.catalog.ids.size), 500)
+
+    def test_recognition_marked_stale_after_camera_change(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            img_path = Path(tmpdir) / "star_test.png"
+            _make_synthetic_star_image(self.session, img_path)
+            self.client.post("/api/frame/open", json={"path": str(img_path)})
+            self.client.post("/api/detect", json={})
+            identified = self.client.post("/api/identify", json={}).json()
+            self.assertIsNotNone(identified["recognition"])
+            self.assertFalse(identified["stale"]["recognition"])
+
+            changed = self.client.post(
+                "/api/config", json={"camera": {"focal_length_mm": 20.0}}
+            ).json()
+            self.assertTrue(changed["stale"]["recognition"])
+            self.assertIsNotNone(changed["recognition"])
+
+            rerun = self.client.post("/api/identify", json={}).json()
+            self.assertFalse(rerun["stale"]["recognition"])
 
 
 if __name__ == "__main__":

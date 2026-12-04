@@ -16,6 +16,7 @@
     <div class="topbar-status">
       <span id="ws-badge" class="badge badge-muted">WS 连接中...</span>
       <span id="frame-badge" class="badge badge-muted">未加载图像</span>
+      <span id="save-badge" class="badge badge-muted">参数已保存</span>
       <button id="btn-quick-run" class="btn btn-primary btn-sm" title="一键提取并识别">一键提取 + 识别</button>
     </div>
   </header>
@@ -39,7 +40,7 @@
             <button id="btn-open-path" class="btn btn-secondary">打开</button>
           </div>
           <div class="field-row">
-            <label>灰度策略</label>
+            <label title="切换后立即重新解码当前图像">灰度策略</label>
             <select id="sel-gray-mode">
               <option value="green">Green (G通道)</option>
               <option value="luminance">Luminance (亮度)</option>
@@ -47,6 +48,7 @@
               <option value="blue">Blue (B通道)</option>
             </select>
           </div>
+          <div class="muted-text">切换后立即重新解码当前图像</div>
           <div class="divider"></div>
           <div class="input-group">
             <input id="input-watch-folder" type="text" placeholder="热文件夹路径 (EOS Utility)" />
@@ -80,9 +82,10 @@
             <input id="input-mat-index" type="text" placeholder=".mat 星对索引路径 (可选)" />
           </div>
           <div class="field-grid">
-            <div><label>索引极限星等</label><input id="num-idx-mag" type="number" step="0.1" value="5.5" /></div>
-            <div><label>最大角距 [deg]</label><input id="num-idx-ang" type="number" step="1" value="30" /></div>
+            <div><label>索引极限星等</label><input id="num-idx-mag" type="number" step="any" value="5.5" /></div>
+            <div><label>最大角距 [deg]</label><input id="num-idx-ang" type="number" step="any" value="30" /></div>
           </div>
+          <div id="catalog-dirty" class="dirty-hint hidden">索引参数已修改，需重建索引</div>
           <button id="btn-reload-catalog" class="btn btn-secondary full-width">加载 / 重建星表索引</button>
         </div>
       </details>
@@ -98,7 +101,7 @@
           </div>
           <div id="roi-summary" class="muted-text">ROI: 全图</div>
           <div class="field-grid">
-            <div><label>SNR 阈值</label><input id="num-snr" type="number" step="0.5" min="0.5" value="4.0" /></div>
+            <div><label>SNR 阈值</label><input id="num-snr" type="number" step="any" min="0.5" value="4.0" /></div>
             <div><label>最小面积 [px]</label><input id="num-min-area" type="number" step="1" min="1" value="2" /></div>
           </div>
           <button id="btn-detect" class="btn btn-primary full-width">提取星点</button>
@@ -131,7 +134,7 @@
             </select>
           </div>
           <div class="field-grid">
-            <div><label>角距容差 [deg]</label><input id="num-tol" type="number" step="0.005" min="0.001" value="0.03" /></div>
+            <div><label>角距容差 [deg]</label><input id="num-tol" type="number" step="any" min="0.001" value="0.03" /></div>
             <div><label>最大星数 (0=不限)</label><input id="num-max-stars" type="number" step="1" min="0" value="50" /></div>
           </div>
           <div class="field-row">
@@ -156,8 +159,8 @@
           <div class="divider"></div>
           <canvas id="hist-canvas" width="260" height="72"></canvas>
           <div class="field-grid">
-            <div><label>黑场分位 %</label><input id="num-lo-pct" type="number" step="0.5" min="0" max="99" value="2.0" /></div>
-            <div><label>白场分位 %</label><input id="num-hi-pct" type="number" step="0.1" min="1" max="100" value="99.8" /></div>
+            <div><label>黑场分位 %</label><input id="num-lo-pct" type="number" step="any" min="0" max="99" value="2.0" /></div>
+            <div><label>白场分位 %</label><input id="num-hi-pct" type="number" step="any" min="1" max="100" value="99.8" /></div>
           </div>
           <button id="btn-apply-stretch" class="btn btn-secondary full-width">应用对比度拉伸</button>
           <div class="divider"></div>
@@ -174,6 +177,10 @@
 
     <!-- 中央图像画布 -->
     <section class="viewport-wrap">
+      <div id="stale-banner" class="stale-banner hidden">
+        <span id="stale-text">参数已变更，当前结果可能过期</span>
+        <button id="btn-stale-rerun" class="btn btn-secondary btn-sm" data-action="identify">重新识别</button>
+      </div>
       <div class="canvas-container" id="canvas-container">
         <canvas id="star-canvas"></canvas>
         <div id="empty-hint" class="empty-hint">
@@ -238,22 +245,46 @@
 
   <!-- 相机参数配置弹窗 -->
   <dialog id="camera-modal" class="modal">
-    <form method="dialog" id="camera-form" class="modal-card">
+    <form id="camera-form" class="modal-card" novalidate>
       <h3>相机内参配置</h3>
+      <div id="cam-error" class="form-error hidden"></div>
       <div class="field-grid">
         <div><label>配置名称</label><input id="cam-name" type="text" /></div>
-        <div><label>像元尺寸 [um]</label><input id="cam-pixel-um" type="number" step="0.01" /></div>
-        <div><label>图像宽 [px]</label><input id="cam-width" type="number" step="1" /></div>
-        <div><label>图像高 [px]</label><input id="cam-height" type="number" step="1" /></div>
-        <div><label>焦距 [mm]</label><input id="cam-focal-mm" type="number" step="0.1" /></div>
-        <div><label>径向畸变 eq1</label><input id="cam-eq1" type="number" step="0.001" /></div>
+        <div><label>像元尺寸 [um]</label><input id="cam-pixel-um" type="number" step="any" min="0.001" /></div>
+        <div><label>图像宽 [px]</label><input id="cam-width" type="number" step="1" min="16" /></div>
+        <div><label>图像高 [px]</label><input id="cam-height" type="number" step="1" min="16" /></div>
+        <div><label>焦距 [mm]</label><input id="cam-focal-mm" type="number" step="any" min="0.001" /></div>
+        <div><label>径向畸变 eq1</label><input id="cam-eq1" type="number" step="any" /></div>
       </div>
+      <div class="cam-readouts">
+        <span>视场 FOV <b id="cam-fov">—</b></span>
+        <span>像元比例 <b id="cam-scale">—</b></span>
+      </div>
+      <div class="row-gap">
+        <button type="button" id="btn-cam-use-frame" class="btn btn-ghost btn-sm">使用当前图像分辨率</button>
+        <button type="button" id="btn-cam-exif" class="btn btn-ghost btn-sm">读取 EXIF 焦距</button>
+      </div>
+      <div id="cam-hint" class="muted-text"></div>
+      <details class="advanced-cam">
+        <summary>高级参数（主点与切向/高阶畸变）</summary>
+        <div class="field-grid">
+          <div><label>cx [px]（留空自动居中）</label><input id="cam-cx" type="number" step="any" /></div>
+          <div><label>cy [px]（留空自动居中）</label><input id="cam-cy" type="number" step="any" /></div>
+          <div><label>切向畸变 ep1</label><input id="cam-ep1" type="number" step="any" /></div>
+          <div><label>切向畸变 ep2</label><input id="cam-ep2" type="number" step="any" /></div>
+          <div><label>径向畸变 eq2</label><input id="cam-eq2" type="number" step="any" /></div>
+        </div>
+      </details>
       <div class="modal-actions">
         <button type="button" id="btn-cam-cancel" class="btn btn-ghost">取消</button>
-        <button type="submit" class="btn btn-primary">保存配置</button>
+        <button type="submit" id="btn-cam-save" class="btn btn-primary">保存配置</button>
       </div>
     </form>
   </dialog>
+
+  <div id="busy-overlay" class="busy-overlay hidden">
+    <div class="busy-card"><span class="spinner"></span><span id="busy-text">处理中…</span></div>
+  </div>
 
   <div id="toast" class="toast hidden"></div>
   <script type="module" src="/static/js/app.js"></script>

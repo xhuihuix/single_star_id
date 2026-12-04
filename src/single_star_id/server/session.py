@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+from dataclasses import replace
 import io
 from itertools import combinations
 from pathlib import Path
@@ -47,6 +48,8 @@ from .param_store import (
     ParameterSnapshot,
     ViewOptions,
     default_parameter_snapshot,
+    load_preset_if_exists,
+    save_preset,
     snapshot_from_dict,
     snapshot_to_dict,
 )
@@ -56,14 +59,28 @@ from single_star_id.io import load_image_file
 class WebSession:
     """线程安全的单机 Web 会话管理器（计算留后端、预览传前端）。"""
 
-    def __init__(self, snapshot: ParameterSnapshot | None = None) -> None:
+    def __init__(
+        self,
+        snapshot: ParameterSnapshot | None = None,
+        *,
+        settings_path: str | Path | None = None,
+    ) -> None:
         self._lock = threading.RLock()
-        self.snapshot: ParameterSnapshot = snapshot or default_parameter_snapshot()
+        self._settings_path = Path(settings_path) if settings_path is not None else None
+        persisted = (
+            load_preset_if_exists(self._settings_path)
+            if snapshot is None and self._settings_path is not None
+            else None
+        )
+        self.snapshot: ParameterSnapshot = snapshot or persisted or default_parameter_snapshot()
         self.frame_id: int = 0
+        self.frame_revision: int = 0
         self.frame: FramePacket | None = None
         self.detection: SingleFrameDetectionResult | None = None
         self.selection: StarSelectionManager = StarSelectionManager(0)
         self.recognition: RecognitionResult | None = None
+        self._detection_token: tuple[Any, ...] | None = None
+        self._recognition_token: tuple[Any, ...] | None = None
 
         self._preview_cache: dict[tuple[int, float, float], bytes] = {}
         self._upload_dir = Path(tempfile.mkdtemp(prefix="single_star_id_uploads_"))
@@ -79,6 +96,93 @@ class WebSession:
             self.catalog,
             max_mag=self.snapshot.catalog.index_max_mag,
             max_angle_deg=self.snapshot.catalog.index_max_angle_deg,
+        )
+        self._initialize_catalog()
+
+    # ------------------------------------------------------------------
+    # 参数持久化与结果时效
+    # ------------------------------------------------------------------
+    def _initialize_catalog(self) -> None:
+        """启动时恢复上次使用的 MAT 星表；失败则保留内置合成星表。"""
+        cat = self.snapshot.catalog
+        if cat.kind != "mat" or not cat.catalog_path:
+            return
+        try:
+            self.catalog = load_mat_catalog(cat.catalog_path)
+            if cat.index_path:
+                self.pair_index = load_mat_pair_index(cat.index_path)
+            else:
+                self.pair_index = build_pair_angle_index(
+                    self.catalog,
+                    max_mag=cat.index_max_mag,
+                    max_angle_deg=cat.index_max_angle_deg,
+                )
+        except Exception as exc:
+            self.last_error = f"无法恢复上次的 MAT 星表，已回退到内置合成星表: {exc}"
+
+    def _persist_settings(self) -> None:
+        if self._settings_path is None:
+            return
+        try:
+            # ROI 与具体图像绑定，不写入跨重启配置。
+            save_preset(replace(self.snapshot, use_roi=False, roi=None), self._settings_path)
+        except Exception as exc:
+            self.last_error = f"参数自动保存失败: {exc}"
+
+    @staticmethod
+    def _roi_token(roi: RectROI | None) -> tuple[float, float, float, float] | None:
+        if roi is None:
+            return None
+        return (float(roi.x0), float(roi.y0), float(roi.width), float(roi.height))
+
+    def _current_detection_token(self) -> tuple[Any, ...]:
+        det = self.snapshot.detection
+        roi = self.snapshot.roi if self.snapshot.use_roi else None
+        return (
+            self.frame_id,
+            self.frame_revision,
+            self.snapshot.input_opts.gray_mode,
+            bool(self.snapshot.use_roi),
+            self._roi_token(roi),
+            float(det.threshold_snr),
+            int(det.min_area_px),
+        )
+
+    def _current_recognition_token(self) -> tuple[Any, ...]:
+        cam = self.snapshot.camera
+        geo = self.snapshot.geometric
+        return (
+            self._current_detection_token(),
+            id(self.catalog),
+            id(self.pair_index),
+            self.snapshot.algorithm,
+            float(geo.angle_tolerance_deg),
+            int(geo.max_stars),
+            int(geo.max_patterns),
+            cam.name,
+            int(cam.width),
+            int(cam.height),
+            float(cam.pixel_size_um),
+            float(cam.focal_length_mm),
+            cam.cx_px,
+            cam.cy_px,
+            float(cam.ep1),
+            float(cam.ep2),
+            float(cam.eq1),
+            float(cam.eq2),
+            tuple(state.value for state in self.selection.states),
+        )
+
+    def _detection_is_stale(self) -> bool:
+        return self.detection is not None and (
+            self._detection_token is None
+            or self._current_detection_token() != self._detection_token
+        )
+
+    def _recognition_is_stale(self) -> bool:
+        return self.recognition is not None and (
+            self._recognition_token is None
+            or self._current_recognition_token() != self._recognition_token
         )
 
     # ------------------------------------------------------------------
@@ -99,13 +203,34 @@ class WebSession:
 
     def _set_frame(self, pkt: FramePacket) -> dict[str, Any]:
         self.frame_id += 1
+        self.frame_revision += 1
         self.frame = pkt
         self.detection = None
         self.selection = StarSelectionManager(0)
         self.recognition = None
+        self._detection_token = None
+        self._recognition_token = None
         self.last_error = None
         self._preview_cache.clear()
         return self.get_state()
+
+    def _reload_frame_gray_mode(self, gray_mode: str) -> None:
+        """用新的灰度策略重新解码当前帧，并让旧的检测/识别结果失效。"""
+        if self.frame is None or self.frame.gray_mode == gray_mode:
+            return
+        source = self.frame.source_path
+        if source is None or not Path(source).is_file():
+            raise RuntimeError("当前图像的源文件已不可用，无法重新应用灰度策略，请重新选择图像")
+        pkt = load_image_file(source, gray_mode=gray_mode)
+        self.frame = pkt
+        self.frame_revision += 1
+        self.detection = None
+        self.selection = StarSelectionManager(0)
+        self.recognition = None
+        self._detection_token = None
+        self._recognition_token = None
+        self._preview_cache.clear()
+        self.last_error = None
 
     def render_preview_png(
         self,
@@ -191,7 +316,10 @@ class WebSession:
             cam = cur.camera
             if "camera" in payload and isinstance(payload["camera"], dict):
                 merged_cam = {**cam.to_dict(), **payload["camera"]}
-                cam = CameraProfile.from_dict(merged_cam)
+                try:
+                    cam = CameraProfile.from_dict(merged_cam)
+                except (TypeError, ValueError) as exc:
+                    raise ValueError(f"相机参数无效: {exc}") from exc
 
             det = cur.detection
             if "detection" in payload and isinstance(payload["detection"], dict):
@@ -240,6 +368,10 @@ class WebSession:
             algo = str(payload.get("algorithm", cur.algorithm))
             use_roi = bool(payload.get("use_roi", cur.use_roi))
 
+            if inp.gray_mode != cur.input_opts.gray_mode:
+                # 灰度策略属于“当前图像的解码方式”，必须重新解码当前帧。
+                self._reload_frame_gray_mode(inp.gray_mode)
+
             self.snapshot = ParameterSnapshot(
                 schema_version=cur.schema_version,
                 name=str(payload.get("name", cur.name)),
@@ -254,6 +386,7 @@ class WebSession:
                 use_roi=use_roi,
                 roi=roi,
             )
+            self._persist_settings()
             return self.get_state()
 
     def load_catalog(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -321,7 +454,9 @@ class WebSession:
                 use_roi=self.snapshot.use_roi,
                 roi=self.snapshot.roi,
             )
+            self._persist_settings()
             self.recognition = None
+            self._recognition_token = None
             return self.get_state()
 
     # ------------------------------------------------------------------
@@ -342,6 +477,8 @@ class WebSession:
             self.detection = res
             self.selection = StarSelectionManager.from_detections(res.detections)
             self.recognition = None
+            self._detection_token = self._current_detection_token()
+            self._recognition_token = None
             return self.get_state()
 
     def update_star_states(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -377,10 +514,11 @@ class WebSession:
         with self._lock:
             if self.frame is None:
                 raise RuntimeError("No image loaded")
-            if self.detection is None:
-                self.detect(payload)
-            elif payload:
+            if payload:
                 self.update_config(payload)
+            # 检测参数/ROI/灰度变化后，旧的星点结果已经过期，识别前先重新提取。
+            if self.detection is None or self._detection_is_stale():
+                self.detect()
 
             assert self.detection is not None
             cam_profile = self.snapshot.camera
@@ -422,6 +560,7 @@ class WebSession:
                     match_radius_px=self.snapshot.view.reproj_radius_px,
                 )
             self.recognition = res
+            self._recognition_token = self._current_recognition_token()
             return self.get_state()
 
     def export_csv_text(self) -> str:
@@ -479,6 +618,7 @@ class WebSession:
                 h, w = self.frame.shape
                 frame_info = {
                     "frame_id": self.frame_id,
+                    "revision": self.frame_revision,
                     "width": w,
                     "height": h,
                     "source_name": self.frame.source_path.name if self.frame.source_path else "memory",
@@ -611,8 +751,27 @@ class WebSession:
                     "reprojection": reproj_payload,
                 }
 
+            cam_profile = self.snapshot.camera
+            cam_model = camera_model_from_profile(cam_profile)
+            pixel_scale_arcsec = float(
+                np.rad2deg(
+                    2.0
+                    * np.arctan2(
+                        0.5 * cam_profile.pixel_size_um * 1e-6,
+                        cam_profile.focal_length_mm * 1e-3,
+                    )
+                )
+                * 3600.0
+            )
+            detection_stale = self._detection_is_stale()
+            recognition_stale = self._recognition_is_stale()
+
             return {
                 "config": snapshot_to_dict(self.snapshot),
+                "camera_info": {
+                    "fov_diagonal_deg": float(cam_model.fov_diagonal_deg),
+                    "pixel_scale_arcsec": pixel_scale_arcsec,
+                },
                 "catalog_info": {
                     "total_stars": int(self.catalog.ids.size),
                     "index_stars": int(self.pair_index.star_ids.size),
@@ -624,6 +783,10 @@ class WebSession:
                 "detection": det_summary,
                 "stars": stars_list,
                 "recognition": rec_payload,
+                "stale": {
+                    "detection": detection_stale,
+                    "recognition": recognition_stale,
+                },
                 "watch": {
                     "active": self.watch_active,
                     "folder": self.watch_folder,

@@ -10,3 +10,4 @@
 | 2026-12-04 | 本地 Web 基线回归、浏览器联调和实拍识别核验 | 25 项测试通过；浏览器主流程通过，实拍 Triangle 存在容差敏感误识别；待目标 MAT 文件及 EOS Utility 联机复验 | [05_LOCAL_WEB_ACCEPTANCE.md](05_LOCAL_WEB_ACCEPTANCE.md) |
 | 2026-12-04 | 移除旧桌面端、迁移预设模块并重新构建 Windows Web 包 | 18 项测试通过；源码与两种 Web 包均通过主页、WebSocket 和热文件夹验证；目录版缩小 34.13% | [06_REMOVE_LEGACY_GUI.md](06_REMOVE_LEGACY_GUI.md) |
 | 2026-12-04 | 修复 Windows Web 批处理启动 | 未激活 Conda 时可找到项目环境，批处理启动通过主页和 WebSocket 验证，18 项测试通过 | [06_REMOVE_LEGACY_GUI.md#windows-批处理启动修复](06_REMOVE_LEGACY_GUI.md#windows-批处理启动修复) |
+| 2026-12-04 | Web 交互修复：灰度即时生效、相机焦距保存、参数持久化与结果时效提示 | 24 项测试通过；浏览器烟测覆盖灰度切换、焦距 `18.59044` 保存、弹窗内联校验、结果过期提示与重启恢复 | [07_WEB_INTERACTION_FIXES.md](07_WEB_INTERACTION_FIXES.md) |

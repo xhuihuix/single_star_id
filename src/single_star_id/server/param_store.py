@@ -187,3 +187,23 @@ def save_preset(snapshot: ParameterSnapshot, path: str | Path) -> Path:
 
 def load_preset(path: str | Path) -> ParameterSnapshot:
     return snapshot_from_json(Path(path).read_text(encoding="utf-8"))
+
+
+def default_settings_path() -> Path:
+    """返回当前用户的默认参数持久化路径（不依赖工作目录）。"""
+    if os.name == "nt":
+        base = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
+    else:
+        base = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+    return base / "SingleStarID" / "settings.json"
+
+
+def load_preset_if_exists(path: str | Path) -> ParameterSnapshot | None:
+    """读取预设；文件不存在或内容损坏时返回 None，不影响应用启动。"""
+    target = Path(path)
+    if not target.is_file():
+        return None
+    try:
+        return load_preset(target)
+    except Exception:
+        return None

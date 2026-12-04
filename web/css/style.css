@@ -126,6 +126,44 @@ input[type="text"], input[type="number"], select {
   line-height: 1.4;
 }
 .muted-text { color: var(--text-1); font-size: 11px; }
+.dirty-hint {
+  color: var(--warn);
+  font-size: 11px;
+  line-height: 1.4;
+}
+.form-error {
+  background: rgba(239, 68, 68, 0.12);
+  border: 1px solid var(--err);
+  color: #fecaca;
+  border-radius: 4px;
+  padding: 6px 8px;
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-line;
+}
+.cam-readouts {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--bg-0);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 6px 8px;
+  font-size: 11px;
+  color: var(--text-1);
+}
+.cam-readouts b { color: var(--text-0); font-family: ui-monospace, Consolas, monospace; }
+.advanced-cam {
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+.advanced-cam summary {
+  cursor: pointer;
+  color: var(--text-1);
+  font-size: 11px;
+  user-select: none;
+  margin-bottom: 6px;
+}
 .divider { height: 1px; background: var(--border); margin: 2px 0; }
 .hidden { display: none !important; }
 
@@ -147,6 +185,17 @@ input[type="text"], input[type="number"], select {
   min-width: 0;
   min-height: 0;
   background: #060911;
+}
+.stale-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 5px 10px;
+  background: rgba(245, 158, 11, 0.12);
+  border-bottom: 1px solid rgba(245, 158, 11, 0.55);
+  color: #fcd34d;
+  font-size: 12px;
 }
 .canvas-container {
   position: relative;
@@ -254,12 +303,51 @@ input[type="text"], input[type="number"], select {
   color: var(--text-0);
   border-radius: 8px;
   padding: 0;
-  width: 380px;
+  width: 460px;
+  max-width: calc(100vw - 32px);
 }
 .modal::backdrop { background: rgba(0, 0, 0, 0.65); }
-.modal-card { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+.modal-card {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: min(82vh, 720px);
+  overflow-y: auto;
+}
 .modal-card h3 { margin: 0; font-size: 15px; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+.busy-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(3, 7, 13, 0.58);
+  backdrop-filter: blur(1px);
+}
+.busy-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--bg-1);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px 18px;
+  font-size: 13px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+}
+.spinner {
+  width: 16px;
+  height: 16px;
+  border: 2px solid rgba(255, 255, 255, 0.22);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
 
 .toast {
   position: fixed;
