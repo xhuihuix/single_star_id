@@ -8,7 +8,7 @@
 1. 适配单帧图像与**热文件夹监听流**（配合佳能 EOS Utility 等外部相机控制软件联机拍摄）。
 2. 支持 **矩形 ROI** 局部星点提取（避开地面建筑物、树木与地平线杂散光）。
 3. 支持提取后**手动点选/剔除假星或锁定指定星点**，提高复杂实拍条件下的识别鲁棒性。
-4. 严格遵循 Spec 驱动开发与单向模块依赖，采用 **Python 轻量后端 + HTML/JS 前端**（替代厚重的 Qt 桌面库）以兼顾便携性与持续迭代效率。
+4. 严格遵循 Spec 驱动开发与单向模块依赖，采用 **Python 轻量后端 + HTML/JS 前端**。
 
 ## 2. 模块依赖方向
 
@@ -16,15 +16,15 @@
 
 ```text
 core/  <--  io/  <--  detection/  <--  algos/  <--  server/ + web/ & scripts/
-                                              \--  gui/ (过渡期暂留，待新前后端完备验收后移除)
 ```
 
 - `core/`：相机模型、相机配置文件、SO(3) 几何、星表与星对角距索引、全局数据契约。
 - `io/`：单帧图像加载、EXIF 焦距读取、热文件夹监听扫描与防抖、相机配置 JSON 读写。
 - `detection/`：矩形 ROI 裁剪与星点提取（13×13 局部方环背景估计）、星点三态（`ACTIVE` / `EXCLUDED` / `PINNED`）管理与 CSV 导出。
 - `algos/`：统一识别接口 `StarRecognizer`、Triangle / Pyramid 几何识别（支持过滤与锁定星点）及观察性全视场重投影统计。
-- `server/` & `web/`：FastAPI + WebSocket 本地后端会话与静态 HTML/JS 三栏交互界面（图像走 HTTP 二进制预览流，指令与热文件夹事件走 JSON/WebSocket）。
-- `gui/`：（过渡期保留）原有 PySide6 + pyqtgraph 桌面界面与参数持久化模块，待 Web 版全流程验收完成后删除。
+- `server/` & `web/`：FastAPI + WebSocket 本地后端会话、参数快照与 JSON 预设，以及静态 HTML/JS 三栏交互界面。图像走 HTTP 二进制预览流，指令与热文件夹事件走 JSON/WebSocket。
+
+运行 `python scripts/launch_web.py` 或双击 Windows 下的 `launch_web.bat` 启动应用。
 
 ## 3. 统一坐标与物理约定
 

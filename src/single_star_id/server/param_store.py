@@ -1,4 +1,4 @@
-"""GUI 参数快照与 JSON 预设持久化（不依赖 Qt 控件，可独立测试）。"""
+"""Web 会话参数快照与 JSON 预设持久化。"""
 
 from __future__ import annotations
 

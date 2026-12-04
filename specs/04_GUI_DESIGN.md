@@ -1,5 +1,7 @@
 # 04 · PySide6 + pyqtgraph 交互界面规范
 
+本文件保留为桌面版历史设计记录。当前界面规范见 [05_WEB_BACKEND_AND_UI.md](05_WEB_BACKEND_AND_UI.md)。
+
 ## 1. 总体布局（继承 `star_id` 三栏风格）
 
 使用水平 `QSplitter` 划分三栏，支持拖动调整宽度并持久化至 `QSettings("SingleStarID", "SingleStarID")`：

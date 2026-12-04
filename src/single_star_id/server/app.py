@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import asyncio
+from contextlib import asynccontextmanager
 from pathlib import Path
 import socket
 import threading
@@ -33,7 +33,6 @@ def _resolve_web_dir() -> Path:
 def create_app(session: WebSession | None = None) -> FastAPI:
     """构建 FastAPI 应用实例（支持注入测试会话）。"""
     sess = session or WebSession()
-    app = FastAPI(title="SingleStarID Web", version="0.1.0")
     clients: set[WebSocket] = set()
 
     async def broadcast(event: dict[str, Any]) -> None:
@@ -47,12 +46,19 @@ def create_app(session: WebSession | None = None) -> FastAPI:
             clients.discard(ws)
 
     watch_service = WatchFolderService(sess, broadcast)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        try:
+            yield
+        finally:
+            await watch_service.stop()
+
+    app = FastAPI(title="SingleStarID Web", version="0.1.0")
+    # FastAPI 0.92 delegates lifespan to its Starlette router.
+    app.router.lifespan_context = lifespan
     app.state.session = sess
     app.state.watch_service = watch_service
-
-    @app.on_event("shutdown")
-    async def _on_shutdown() -> None:
-        await watch_service.stop()
 
     @app.get("/api/state")
     def api_get_state() -> dict[str, Any]:

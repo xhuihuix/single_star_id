@@ -8,3 +8,5 @@
 | 2026-12-04 | 在 `day-star-flow` 完成可编辑安装、离屏 GUI 回归与 Windows 原生启动验收 | 已完成（20 项测试通过，其中 7 项为新增 GUI 测试。原生窗口启动与退出通过） | [02_LOCAL_GUI_TEST.md](02_LOCAL_GUI_TEST.md) |
 | 2026-12-04 | 架构调整为 Python 后端 (`server/`) + HTML/JS 前端 (`web/`)，编写 Spec 05 与回归测试（暂留 `gui/`） | 已完成（15 项非 GUI + Web 后端测试通过；待本地浏览器与热文件夹实测后清理旧 GUI） | [04_WEB_BACKEND_AND_UI_MIGRATION.md](04_WEB_BACKEND_AND_UI_MIGRATION.md) |
 | 2026-12-04 | 本地 Web 基线回归、浏览器联调和实拍识别核验 | 25 项测试通过；浏览器主流程通过，实拍 Triangle 存在容差敏感误识别；待目标 MAT 文件及 EOS Utility 联机复验 | [05_LOCAL_WEB_ACCEPTANCE.md](05_LOCAL_WEB_ACCEPTANCE.md) |
+| 2026-12-04 | 移除旧桌面端、迁移预设模块并重新构建 Windows Web 包 | 18 项测试通过；源码与两种 Web 包均通过主页、WebSocket 和热文件夹验证；目录版缩小 34.13% | [06_REMOVE_LEGACY_GUI.md](06_REMOVE_LEGACY_GUI.md) |
+| 2026-12-04 | 修复 Windows Web 批处理启动 | 未激活 Conda 时可找到项目环境，批处理启动通过主页和 WebSocket 验证，18 项测试通过 | [06_REMOVE_LEGACY_GUI.md#windows-批处理启动修复](06_REMOVE_LEGACY_GUI.md#windows-批处理启动修复) |

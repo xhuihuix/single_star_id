@@ -13,14 +13,14 @@
 ## 2. 后端模块结构 (`src/single_star_id/server/`)
 
 - `session.py` (`WebSession`)：
-  - 维护单机工作会话：当前 `FramePacket`、单调递增 `frame_id`、当前 `ParameterSnapshot`（复用 `param_store.py` 数据结构）、`StarCatalog` / `StarPairIndex`（默认内置合成星表兜底）、`SingleFrameDetectionResult`、`StarSelectionManager`、`RecognitionResult`。
+  - 维护单机工作会话：当前 `FramePacket`、单调递增 `frame_id`、当前 `ParameterSnapshot`（定义于 `server/param_store.py`）、`StarCatalog` / `StarPairIndex`（默认内置合成星表兜底）、`SingleFrameDetectionResult`、`StarSelectionManager`、`RecognitionResult`。
   - 负责 8-bit 预览图生成、默认 128-bin 亮度直方图统计、精确像素 `(x, y)` DN 值查询与 CSV 导出。JPEG 焦距读取优先使用 EXIF 子 IFD，并兼容顶层焦距标签。
 - `watch_service.py` (`WatchFolderService`)：
   - 封装 `io/watch_folder.py` 的 `WatchFolderScanner`，在异步后台任务中每 `250ms` 轮询目标目录。
   - 新图稳定写盘后自动加载帧；若开启 `auto_extract_on_watch` / `auto_identify_on_watch`，依次自动执行提取与识别，并通过 WebSocket 广播 `watch_frame` 事件。
 - `app.py` (`create_app`, `launch_web`)：
-  - 构建 FastAPI 应用，挂载 `web/` 静态资源并暴露 REST API 与 `/ws/events`。`web` extra 安装 `wsproto`，供 Uvicorn 处理 WebSocket 握手和消息。
-  - `launch_web()` 自动绑定可用端口并打开系统默认浏览器。
+  - 构建 FastAPI 应用，挂载 `web/` 静态资源并暴露 REST API 与 `/ws/events`。`web` extra 通过 `uvicorn[standard]` 安装 WebSocket 协议依赖。
+  - `launch_web()` 自动绑定可用端口并打开系统默认浏览器。应用的 lifespan 负责在退出时停止热文件夹监听。
 
 ## 3. REST API 与 WebSocket 契约
 
@@ -47,9 +47,7 @@
   - 中央 `<canvas>` 视口：严格遵循 `(-0.5, -0.5)` 半像素对齐，支持滚轮缩放、拖拽平移、双击复位、矩形 ROI 绘制/微调、星点三态（黄圈/红叉/青菱形/粉框高亮）、橙色匹配几何连线与绿色全视场重投影标注。
   - 右侧明细标签页：识别总览、星点列表（点击高亮、双击居中放大、状态切换）、匹配明细。
 
-## 5. 过渡期与旧 GUI 清理准则
+## 5. 回归验收
 
-- 过渡期内完整保留 `src/single_star_id/gui/`、`scripts/launch_gui.py` 与 `tests/test_gui_main_window.py`，确保旧桌面版与新 Web 版互不干扰。
-- 当新后端与前端完成以下验收后，再移除旧 GUI 及 `PySide6`/`pyqtgraph` 依赖：
-  1. `tests/test_web_server.py` 全部通过；
-  2. 浏览器端完成单帧（含 16-bit TIFF）、ROI 绘制、星点三态、Triangle/Pyramid 识别与热文件夹联机实测。
+- 运行 `python -m pytest -q`，覆盖核心模块、预设与 Web API。
+- 通过 `python scripts/launch_web.py` 检查主页和 WebSocket，浏览器验收覆盖单帧（含 16-bit TIFF）、ROI 绘制、星点三态、Triangle/Pyramid 识别与热文件夹。

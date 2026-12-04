@@ -122,7 +122,8 @@ class TestWebServer(unittest.TestCase):
                 self.assertEqual(state["frame"]["source_name"], "arrived.png")
                 self.assertGreaterEqual(state["detection"]["count"], 4)
                 self.assertTrue(state["recognition"]["accepted"])
-                self.assertEqual(client.post("/api/watch/stop").status_code, 200)
+                self.assertTrue(self.session.watch_active)
+        self.assertFalse(self.session.watch_active)
 
     def test_end_to_end_frame_detect_select_identify_and_presets(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

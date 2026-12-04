@@ -41,7 +41,7 @@ from single_star_id.detection import (
     StarSelectionManager,
     extract_stars_in_roi,
 )
-from single_star_id.gui.param_store import (
+from .param_store import (
     CatalogSpec,
     InputOptions,
     ParameterSnapshot,

@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from single_star_id.gui.param_store import (
+from single_star_id.server.param_store import (
     default_parameter_snapshot,
     load_preset,
     save_preset,
