@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -68,6 +69,30 @@ class TestIOAndWatchFolder(unittest.TestCase):
             save_camera_profile(prof, path)
             loaded = load_camera_profile(path)
             self.assertEqual(loaded, prof)
+
+    def test_watch_orders_ready_files_and_rechecks_recreated_pending_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            scanner = WatchFolderScanner(folder, skip_existing=False, stable_delay_s=0.5)
+            earlier = folder / "Z.TIFF"
+            first_tie = folder / "a.png"
+            second_tie = folder / "b.png"
+            rewritten = folder / "recreated.jpg"
+            for path, mtime in ((earlier, 90), (first_tie, 100), (second_tie, 100), (rewritten, 110)):
+                path.write_bytes(b"image")
+                os.utime(path, (mtime, mtime))
+            (folder / "directory.tif").mkdir()
+            (folder / "ignored.txt").write_text("text")
+
+            self.assertEqual(scanner.poll_ready_files(now=0.0), [])
+            rewritten.unlink()
+            self.assertEqual(scanner.poll_ready_files(now=0.25), [])
+            rewritten.write_bytes(b"image")
+            os.utime(rewritten, (110, 110))
+
+            self.assertEqual(scanner.poll_ready_files(now=0.5), [earlier, first_tie, second_tie])
+            self.assertEqual(scanner.poll_ready_files(now=1.0), [rewritten])
+            self.assertEqual(scanner.poll_ready_files(now=1.5), [])
 
 
 if __name__ == "__main__":

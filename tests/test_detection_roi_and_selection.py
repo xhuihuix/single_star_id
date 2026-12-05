@@ -11,6 +11,7 @@ from single_star_id.core import RectROI, StarState
 from single_star_id.detection import (
     DetectionConfig,
     StarSelectionManager,
+    detect_stars,
     extract_stars_in_roi,
     write_detections_csv,
 )
@@ -23,6 +24,27 @@ def _add_gaussian_star(img: np.ndarray, x0: float, y0: float, amp: float, sigma:
 
 
 class TestDetectionROIAndSelection(unittest.TestCase):
+    def test_foreground_statistics_preserve_weighted_centroids_and_tie_order(self) -> None:
+        image = np.full((64, 80), 10.0)
+        image[17, 18:20] = [12.0, 11.0]
+        image[43, 57:59] = [12.0, 11.0]
+        image[18, 19] = np.nan
+        image[18, 20] = np.inf
+        image[31, 32] = 13.0  # A single bright pixel fails the area threshold.
+        image[18, 59:61] = 14.0
+        valid = np.ones(image.shape, dtype=bool)
+        valid[18, 59:61] = False
+        initial = image.copy()
+
+        result = detect_stars(image, valid_mask=valid)
+
+        np.testing.assert_allclose(result.xy_px, [[18 + 1 / 3, 17], [57 + 1 / 3, 43]])
+        np.testing.assert_array_equal(result.area_px, [2, 2])
+        np.testing.assert_array_equal(result.peak_snr, [2e6, 2e6])
+        np.testing.assert_array_equal(image, initial)
+        self.assertFalse(valid[18, 59])
+        self.assertTrue(valid[18, 19])
+
     def test_rect_roi_excludes_foreground_and_preserves_coords(self) -> None:
         rng = np.random.default_rng(7)
         img = rng.normal(100.0, 2.0, size=(200, 240))

@@ -300,9 +300,13 @@ class WebSession:
             else:
                 lo_val, hi_val = 0.0, 1.0
             span = max(float(hi_val - lo_val), 1e-9)
-            norm = np.clip((img - lo_val) / span, 0.0, 1.0)
-            norm = np.nan_to_num(norm, nan=0.0, posinf=1.0, neginf=0.0)
-            u8 = np.rint(norm * 255.0).astype(np.uint8)
+            norm = np.subtract(img, lo_val)
+            np.divide(norm, span, out=norm)
+            np.clip(norm, 0.0, 1.0, out=norm)
+            np.nan_to_num(norm, copy=False, nan=0.0, posinf=1.0, neginf=0.0)
+            np.multiply(norm, 255.0, out=norm)
+            np.rint(norm, out=norm)
+            u8 = norm.astype(np.uint8)
 
             buf = io.BytesIO()
             Image.fromarray(u8, mode="L").save(buf, format="PNG", compress_level=1)

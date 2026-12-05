@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+import os
 from pathlib import Path
 import time
 from .image_loader import SUPPORTED_IMAGE_EXTENSIONS
@@ -23,51 +25,53 @@ class WatchFolderScanner:
             raise NotADirectoryError(f"Watch folder does not exist: {self.folder}")
         self.extensions = frozenset(ext.lower() for ext in extensions)
         self.stable_delay_s = float(stable_delay_s)
-        self._seen: set[Path] = set()
-        # path -> (size_bytes, mtime_ns, first_stable_at_monotonic)
-        self._pending: dict[Path, tuple[int, int, float]] = {}
+        self._seen: set[str] = set()
+        # filename -> (size_bytes, mtime_ns, first_stable_at_monotonic)
+        self._pending: dict[str, tuple[int, int, float]] = {}
 
         if skip_existing:
-            for item in self._iter_matching_files():
-                self._seen.add(item)
+            self._seen.update(name for name, _ in self._iter_unseen_files())
 
-    def _iter_matching_files(self) -> list[Path]:
-        if not self.folder.is_dir():
-            return []
-        files = [
-            p for p in self.folder.iterdir()
-            if p.is_file() and p.suffix.lower() in self.extensions
-        ]
-        files.sort(key=lambda p: (p.stat().st_mtime_ns, p.name))
-        return files
+    def _iter_unseen_files(self) -> Iterator[tuple[str, os.DirEntry[str]]]:
+        try:
+            entries = os.scandir(self.folder)
+        except (FileNotFoundError, NotADirectoryError):
+            return
+        with entries:
+            for entry in entries:
+                name = os.path.normcase(entry.name)
+                if name in self._seen or os.path.splitext(name)[1].lower() not in self.extensions:
+                    continue
+                try:
+                    is_file = entry.is_file()
+                except OSError:
+                    continue
+                if is_file:
+                    yield name, entry
 
     def poll_ready_files(self, now: float | None = None) -> list[Path]:
         """轮询并返回已写盘稳定的新文件路径列表（按修改时间升序）。"""
         t_now = time.monotonic() if now is None else float(now)
-        ready: list[Path] = []
-        current_files = self._iter_matching_files()
-        current_set = set(current_files)
-
-        for vanished in list(self._pending):
-            if vanished not in current_set:
-                del self._pending[vanished]
-
-        for path in current_files:
-            if path in self._seen:
-                continue
+        ready: list[tuple[int, str]] = []
+        pending: dict[str, tuple[int, int, float]] = {}
+        for name, entry in self._iter_unseen_files():
             try:
-                stat = path.stat()
+                stat = entry.stat()
             except OSError:
                 continue
             if stat.st_size <= 0:
                 continue
 
-            prev = self._pending.get(path)
-            if prev is None or prev[0] != stat.st_size or prev[1] != stat.st_mtime_ns:
-                self._pending[path] = (stat.st_size, stat.st_mtime_ns, t_now)
-            elif t_now - prev[2] >= self.stable_delay_s:
-                self._pending.pop(path, None)
-                self._seen.add(path)
-                ready.append(path)
+            signature = (stat.st_size, stat.st_mtime_ns)
+            previous = self._pending.get(name)
+            if previous is None or previous[:2] != signature:
+                pending[name] = (*signature, t_now)
+            elif t_now - previous[2] >= self.stable_delay_s:
+                ready.append((stat.st_mtime_ns, entry.name))
+            else:
+                pending[name] = previous
 
-        return ready
+        self._pending = pending
+        self._seen.update(os.path.normcase(name) for _, name in ready)
+        ready.sort()
+        return [self.folder / name for _, name in ready]

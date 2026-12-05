@@ -131,6 +131,8 @@ class _GeometricRecognizer:
             return finish()
 
         rays = pixels_to_unit_rays(xy, camera)
+        # Keep the mapped storage and avoid constructing a memmap for each row.
+        pair_indices = np.asarray(idx.pair_indices)
 
         @lru_cache(maxsize=4096)
         def edge(i: int, j: int) -> tuple[float, int, int]:
@@ -139,11 +141,11 @@ class _GeometricRecognizer:
             hi = int(np.searchsorted(idx.angles_rad, angle + tol, side="right"))
             return angle, lo, hi
 
-        @lru_cache(maxsize=24)
+        @lru_cache(maxsize=128)
         def neighbors(i: int, j: int) -> dict[int, set[int]]:
             _, lo, hi = edge(i, j)
             adj: dict[int, set[int]] = {}
-            for a, b in idx.pair_indices[lo:hi]:
+            for a, b in pair_indices[lo:hi]:
                 ia, ib = int(a), int(b)
                 adj.setdefault(ia, set()).add(ib)
                 adj.setdefault(ib, set()).add(ia)
@@ -175,7 +177,7 @@ class _GeometricRecognizer:
                 for s in sorted(set.intersection(*sets).difference(stars)):
                     yield from extend(stars + [s])
 
-            for a, b in idx.pair_indices[lo:hi]:
+            for a, b in pair_indices[lo:hi]:
                 yield from extend([int(a), int(b)])
                 yield from extend([int(b), int(a)])
 

@@ -60,35 +60,56 @@ def detect_stars(
 
     ring = np.ones((13, 13), dtype=np.float64)
     ring[2:-2, 2:-2] = 0.0
-    samples = np.where(valid, arr, 0.0)
-    count = ndimage.correlate(valid.astype(np.float64), ring, mode="constant")
-    denom = np.maximum(count, 1.0)
-    background = ndimage.correlate(samples, ring, mode="constant") / denom
-    second_moment = ndimage.correlate(samples**2, ring, mode="constant") / denom
-    variance = second_moment - background**2
-    signal = samples - background
-    snr = signal / np.sqrt(np.maximum(variance, 1e-12))
-    eligible = valid & (count >= ring.sum() / 2.0)
+    signal = np.where(valid, arr, 0.0)
+    # The binary mask contributes at most 88 samples to each ring.
+    count = ndimage.correlate(valid, ring, output=np.uint8, mode="constant")
+    valid &= count >= ring.sum() / 2.0
+    np.maximum(count, 1, out=count)
+    background = ndimage.correlate(signal, ring, mode="constant")
+    np.divide(background, count, out=background)
+    variance = ndimage.correlate(signal**2, ring, mode="constant")
+    np.divide(variance, count, out=variance)
+    del count
 
-    mask = eligible & (snr >= dcfg.threshold_snr)
+    np.subtract(signal, background, out=signal)
+    np.square(background, out=background)
+    np.subtract(variance, background, out=variance)
+    del background
+    np.maximum(variance, 1e-12, out=variance)
+    np.sqrt(variance, out=variance)
+    snr = np.divide(signal, variance, out=variance)
+    del variance
+
+    mask = valid
+    mask &= snr >= dcfg.threshold_snr
     labels, num_labels = ndimage.label(mask, structure=np.ones((3, 3), dtype=np.int32))
     if num_labels == 0:
         return StarDetections(np.empty((0, 2)), np.empty(0), np.empty(0, dtype=np.int64))
 
-    indices = np.arange(1, num_labels + 1)
-    areas = np.bincount(labels.ravel(), minlength=num_labels + 1)[1:].astype(np.int64)
-    keep = areas >= dcfg.min_area_px
-    indices = indices[keep]
+    foreground = labels[mask]
+    areas = np.bincount(foreground, minlength=num_labels + 1)
+    indices = np.flatnonzero(areas >= dcfg.min_area_px)
     if indices.size == 0:
         return StarDetections(np.empty((0, 2)), np.empty(0), np.empty(0, dtype=np.int64))
 
-    yx = np.asarray(ndimage.center_of_mass(np.where(mask, signal, 0.0), labels, indices))
-    peak_snr = np.asarray(ndimage.maximum(snr, labels, indices), dtype=np.float64)
+    # Boolean indexing and flatnonzero both visit the foreground in row order.
+    positions = np.flatnonzero(mask)
+    weights = signal[mask]
+    peaks = np.full(num_labels + 1, -np.inf)
+    np.maximum.at(peaks, foreground, snr[mask])
+    del labels, signal, snr
+
+    width = mask.shape[1]
+    total_weight = np.bincount(foreground, weights=weights, minlength=num_labels + 1)[indices]
+    x = np.bincount(foreground, weights=weights * (positions % width), minlength=num_labels + 1)[indices]
+    y = np.bincount(foreground, weights=weights * (positions // width), minlength=num_labels + 1)[indices]
+    xy = np.column_stack((x / total_weight, y / total_weight))
+    peak_snr = peaks[indices]
     order = np.argsort(-peak_snr, kind="stable")
     return StarDetections(
-        xy_px=np.ascontiguousarray(yx[order, ::-1], dtype=np.float64),
+        xy_px=np.ascontiguousarray(xy[order], dtype=np.float64),
         peak_snr=np.ascontiguousarray(peak_snr[order], dtype=np.float64),
-        area_px=np.ascontiguousarray(areas[keep][order], dtype=np.int64),
+        area_px=np.ascontiguousarray(areas[indices[order]], dtype=np.int64),
     )
 
 
