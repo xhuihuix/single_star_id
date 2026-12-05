@@ -11,3 +11,5 @@
 | 2026-12-04 | 移除旧桌面端、迁移预设模块并重新构建 Windows Web 包 | 18 项测试通过；源码与两种 Web 包均通过主页、WebSocket 和热文件夹验证；目录版缩小 34.13% | [06_REMOVE_LEGACY_GUI.md](06_REMOVE_LEGACY_GUI.md) |
 | 2026-12-04 | 修复 Windows Web 批处理启动 | 未激活 Conda 时可找到项目环境，批处理启动通过主页和 WebSocket 验证，18 项测试通过 | [06_REMOVE_LEGACY_GUI.md#windows-批处理启动修复](06_REMOVE_LEGACY_GUI.md#windows-批处理启动修复) |
 | 2026-12-04 | Web 交互修复：灰度即时生效、相机焦距保存、参数持久化与结果时效提示 | 24 项测试通过；浏览器烟测覆盖灰度切换、焦距 `18.59044` 保存、弹窗内联校验、结果过期提示与重启恢复 | [07_WEB_INTERACTION_FIXES.md](07_WEB_INTERACTION_FIXES.md) |
+| 2026-12-04 | 归档旧前端，搭建 Vue 3 + daisyUI + Konva.js 平板前端并新增原生文件夹选择接口 | 旧版归档至 `web_legacy/`，新版源码位于 `frontend/` | [08_FRONTEND_REDESIGN_V2.md](08_FRONTEND_REDESIGN_V2.md) |
+| 2026-12-04 | 构建 Frontend v2，补齐相机高级参数、选目录回归与后台锁帧 | 生产构建输出至 `web/`，27 项 pytest 通过。Chrome 已实测静态资源、WebSocket、导入拖放、灰度、缩放、ROI 四角与相机小数。其余页面交互由用户自行测试。默认设置误写与原生窗口验收情况见详细记录。 | [08_FRONTEND_REDESIGN_V2.md](08_FRONTEND_REDESIGN_V2.md#4-浏览器实测与交接) |
