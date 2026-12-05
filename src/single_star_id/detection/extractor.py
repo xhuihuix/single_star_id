@@ -7,7 +7,6 @@ from dataclasses import dataclass
 from pathlib import Path
 import time
 import numpy as np
-from scipy import ndimage
 
 from single_star_id.core.types import RectROI, StarDetections
 
@@ -51,6 +50,8 @@ def detect_stars(
     cfg: DetectionConfig | None = None,
 ) -> StarDetections:
     """用 13x13 方环估计局部背景与噪声，返回按峰值 SNR 降序排列的星点候选。"""
+    from scipy import ndimage
+
     dcfg = DetectionConfig() if cfg is None else cfg
     arr = np.asarray(image, dtype=np.float64)
     valid = np.isfinite(arr)

@@ -33,6 +33,7 @@ async function requestJson(url, options = {}) {
 
 export const api = {
   getState: () => requestJson("/api/state"),
+  getCatalogLibrary: () => requestJson("/api/catalog/library"),
 
   openFramePath: (path) =>
     requestJson("/api/frame/open", {

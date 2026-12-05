@@ -27,14 +27,15 @@
 
 ## 3. REST API 与 WebSocket 契约
 
-- `GET /api/state`：返回会话完整状态快照（配置、相机 FOV / 像元比例、当前帧元信息与 `revision`、星表覆盖信息、提取统计、星点列表、识别结果、重投影列表、结果时效 `stale`、热文件夹状态）。
+- `GET /api/state` 返回会话状态快照，并在 `catalog_library` 中附带本地星表资源列表。
+- `GET /api/catalog/library` 扫描 `data/catalogs/` 与 `data/`，返回 `catalogs` 和 `indexes` 两个列表。条目包含 `name` 与绝对 `path`，索引条目还包含文件头中的 `build_params`。
 - `POST /api/frame/open`：按本地路径读取图像（`{"path": "..."}`）。
 - `POST /api/frame/upload`：通过 `multipart/form-data` 上传单帧图像（支持浏览器文件选择或拖拽）。
 - `GET /api/frame/{frame_id}/preview.png?lo_pct=2.0&hi_pct=99.8`：返回 8-bit 灰度 PNG 二进制流。
 - `GET /api/frame/{frame_id}/histogram?bins=128`：返回亮度分布 `counts`、桶边界 `edges`、采样范围 `min` / `max` 以及默认拉伸分位对应的 DN `p2` / `p998`。桶数可在 16–512 之间指定。
 - `GET /api/frame/{frame_id}/pixel?x=&y=`：返回精确整数像素 `[iy, ix]` 的原始 DN 值。
 - `POST /api/config`：增量更新相机参数、算法类型、提取/几何参数、ROI 与图层开关。`input_opts.gray_mode` 变化会立即重新解码当前帧；相机非法参数返回明确的 400 错误。
-- `POST /api/catalog/load`：切换内置合成星表或加载 `.mat` 星表/索引并重建星对索引。
+- `POST /api/catalog/load` 根据 `kind` 选择二进制星表（`binary`）、内置合成星表（`synthetic`）或 MATLAB 星表（`mat`）。外部星表通过 `catalog_path` 指定，`index_path` 为空时实时构建角距索引。
 - `POST /api/detect`：执行全图或矩形 ROI 星点提取，更新 `StarSelectionManager`。
 - `POST /api/stars/state`：支持单点切换（`cycle` / `set`）、批量设置或 `reset`。
 - `GET /api/stars/export_csv`：导出当前星点提取与三态筛选 CSV。

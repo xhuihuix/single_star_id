@@ -20,7 +20,7 @@ SCHEMA_VERSION = 1
 
 @dataclass(frozen=True)
 class CatalogSpec:
-    kind: str = "synthetic"  # "synthetic" | "mat"
+    kind: str = "synthetic"  # "synthetic" | "binary" | "mat"
     catalog_path: str | None = None
     index_path: str | None = None
     synthetic_stars: int = 4000

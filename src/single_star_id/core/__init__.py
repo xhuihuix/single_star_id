@@ -9,6 +9,9 @@ from .camera import (
 from .catalog import (
     build_pair_angle_index,
     generate_synthetic_catalog,
+    inspect_catalog_header,
+    load_binary_catalog,
+    load_binary_pair_index,
     load_mat_catalog,
     load_mat_pair_index,
 )
@@ -50,6 +53,9 @@ __all__ = [
     "camera_model_from_profile",
     "exp_so3",
     "generate_synthetic_catalog",
+    "inspect_catalog_header",
+    "load_binary_catalog",
+    "load_binary_pair_index",
     "load_mat_catalog",
     "load_mat_pair_index",
     "pixels_to_unit_rays",

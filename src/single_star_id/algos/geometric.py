@@ -9,7 +9,6 @@ from math import comb
 import time
 from typing import Sequence
 import numpy as np
-from scipy.spatial.distance import cdist
 
 from single_star_id.core.camera import pixels_to_unit_rays, project_unit_rays
 from single_star_id.core.geometry import angular_separation, solve_wahba
@@ -262,6 +261,8 @@ def compute_reprojection_summary(
     match_radius_px: float = 5.0,
 ) -> ReprojectionSummary:
     """观察性全视场重投影：将星表恒星投影到图像并与检测点做最近邻匹配统计。"""
+    from scipy.spatial.distance import cdist
+
     if max_mag is not None:
         cat_mask = catalog.mags <= float(max_mag)
         cat_ids = catalog.ids[cat_mask]

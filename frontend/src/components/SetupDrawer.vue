@@ -217,36 +217,62 @@
 
           <div class="grid grid-cols-2 gap-2">
             <button
+              v-for="mode in catalogModes"
+              :key="mode.kind"
               type="button"
               class="btn btn-sm h-11 rounded-xl"
-              :class="catForm.kind === 'synthetic' ? 'btn-primary' : 'btn-ghost bg-black/40'"
-              @click="catForm.kind = 'synthetic'; catalogDirty = true"
+              :class="[
+                catForm.kind === mode.kind ? 'btn-primary' : 'btn-ghost bg-black/40',
+                { 'col-span-2': mode.kind === 'binary' },
+              ]"
+              @click="selectCatalogMode(mode.kind)"
             >
-              内置合成星表
-            </button>
-            <button
-              type="button"
-              class="btn btn-sm h-11 rounded-xl"
-              :class="catForm.kind === 'mat' ? 'btn-primary' : 'btn-ghost bg-black/40'"
-              @click="catForm.kind = 'mat'; catalogDirty = true"
-            >
-              MATLAB (.mat)
+              {{ mode.label }}
             </button>
           </div>
 
-          <template v-if="catForm.kind === 'mat'">
-            <input v-model="catForm.catalog_path" type="text" placeholder=".mat 星表路径" class="input input-bordered input-sm h-11 bg-black/50" />
-            <input v-model="catForm.index_path" type="text" placeholder=".mat 星对索引路径 (可选)" class="input input-bordered input-sm h-11 bg-black/50" />
+          <template v-if="catForm.kind === 'binary'">
+            <label class="flex flex-col gap-1 text-xs">
+              <span class="text-ui-muted">星表 (.scat)</span>
+              <select v-model="catForm.catalog_path" class="select select-bordered select-sm h-11 w-full bg-black/50" @change="changeBinaryCatalog">
+                <option :value="null" disabled>选择星表</option>
+                <option v-if="catForm.catalog_path && !store.catalogLibrary.catalogs.some(file => file.path === catForm.catalog_path)" :value="catForm.catalog_path">
+                  {{ catForm.catalog_path }}
+                </option>
+                <option v-for="file in store.catalogLibrary.catalogs" :key="file.path" :value="file.path" :title="file.path">{{ file.name }}</option>
+              </select>
+            </label>
+            <label class="flex flex-col gap-1 text-xs">
+              <span class="text-ui-muted">角距特征库 (.sidx)</span>
+              <select v-model="catForm.index_path" class="select select-bordered select-sm h-11 w-full bg-black/50" @change="changeBinaryIndex">
+                <option :value="null">从当前星表实时构建</option>
+                <option v-if="catForm.index_path && !selectedBinaryIndex" :value="catForm.index_path">{{ catForm.index_path }}</option>
+                <option v-for="file in store.catalogLibrary.indexes" :key="file.path" :value="file.path" :title="file.path">
+                  {{ file.name }}（{{ file.build_params.catalog_max_mag }} 等 / {{ angleDegrees(file.build_params.max_pair_angle_rad) }}°）
+                </option>
+              </select>
+            </label>
+            <button type="button" class="btn btn-xs h-9 btn-ghost bg-black/40" :disabled="refreshingLibrary" @click="refreshCatalogLibrary">
+              刷新资源列表
+            </button>
           </template>
+
+          <details v-if="catForm.kind !== 'synthetic'" :open="catForm.kind === 'mat'">
+            <summary class="cursor-pointer text-xs text-ui-muted">手动输入路径</summary>
+            <div class="mt-2 grid gap-2">
+              <input :value="catForm.catalog_path" @input="catForm.catalog_path = $event.target.value || null; changeBinaryCatalog()" type="text" aria-label="星表路径" :placeholder="catForm.kind === 'binary' ? '.scat 星表路径' : '.mat 星表路径'" class="input input-bordered input-sm h-11 w-full bg-black/50" />
+              <input :value="catForm.index_path" @input="catForm.index_path = $event.target.value || null; changeBinaryIndex()" type="text" aria-label="星对索引路径" :placeholder="catForm.kind === 'binary' ? '.sidx 星对索引路径（可选）' : '.mat 星对索引路径（可选）'" class="input input-bordered input-sm h-11 w-full bg-black/50" />
+            </div>
+          </details>
 
           <div class="grid grid-cols-2 gap-2 text-xs">
             <label class="flex flex-col gap-1">
               <span class="text-ui-muted">极限星等</span>
-              <input v-model.number="catForm.index_max_mag" type="number" step="any" class="input input-bordered input-sm h-11 bg-black/50 font-mono" @input="catalogDirty = true" />
+              <input v-model.number="catForm.index_max_mag" :disabled="!!catForm.index_path" type="number" step="any" class="input input-bordered input-sm h-11 bg-black/50 font-mono" @input="catalogDirty = true" />
             </label>
             <label class="flex flex-col gap-1">
               <span class="text-ui-muted">最大角距 [deg]</span>
-              <input v-model.number="catForm.index_max_angle_deg" type="number" step="any" class="input input-bordered input-sm h-11 bg-black/50 font-mono" @input="catalogDirty = true" />
+              <input v-model.number="catForm.index_max_angle_deg" :disabled="!!catForm.index_path" type="number" step="any" class="input input-bordered input-sm h-11 bg-black/50 font-mono" @input="catalogDirty = true" />
             </label>
           </div>
 
@@ -254,9 +280,10 @@
             type="button"
             class="btn btn-sm h-11 rounded-xl"
             :class="catalogDirty ? 'btn-warning text-black' : 'btn-secondary'"
+            :disabled="catForm.kind !== 'synthetic' && !catForm.catalog_path?.trim()"
             @click="reloadCatalog"
           >
-            {{ catalogDirty ? "参数已改 · 重建星表索引" : "加载 / 重建星表索引" }}
+            {{ catForm.index_path ? "加载星表与索引" : "加载星表并构建索引" }}
           </button>
         </section>
 
@@ -294,6 +321,12 @@ const catInfo = computed(() => store.state?.catalog_info || {});
 
 const camError = ref("");
 const catalogDirty = ref(false);
+const refreshingLibrary = ref(false);
+const catalogModes = [
+  { kind: "binary", label: "二进制星表 (.scat/.sidx)" },
+  { kind: "synthetic", label: "内置合成星表" },
+  { kind: "mat", label: "MATLAB (.mat)" },
+];
 
 const advancedCameraFields = [
   { key: "cx_px", label: "主点 cx [px]", placeholder: "自动居中" },
@@ -318,12 +351,57 @@ const camForm = reactive({
 });
 
 const catForm = reactive({
-  kind: "synthetic",
-  catalog_path: "",
-  index_path: "",
+  kind: "binary",
+  catalog_path: null,
+  index_path: null,
   index_max_mag: 5.5,
   index_max_angle_deg: 30,
 });
+
+const selectedBinaryIndex = computed(() =>
+  store.catalogLibrary.indexes.find((file) => file.path === catForm.index_path)
+);
+
+function angleDegrees(radians) {
+  return Number((radians * 180 / Math.PI).toFixed(4));
+}
+
+function selectCatalogMode(kind) {
+  if (kind === catForm.kind) return;
+  if (kind === cfg.value.catalog?.kind) {
+    Object.assign(catForm, cfg.value.catalog);
+  } else {
+    catForm.kind = kind;
+    catForm.catalog_path = kind === "binary" ? store.catalogLibrary.catalogs[0]?.path ?? null : null;
+    catForm.index_path = null;
+  }
+  catalogDirty.value = true;
+}
+
+function changeBinaryCatalog() {
+  if (catForm.kind === "binary") catForm.index_path = null;
+  catalogDirty.value = true;
+}
+
+function changeBinaryIndex() {
+  const params = selectedBinaryIndex.value?.build_params;
+  if (params && catForm.kind === "binary") {
+    catForm.index_max_mag = params.catalog_max_mag;
+    catForm.index_max_angle_deg = angleDegrees(params.max_pair_angle_rad);
+  }
+  catalogDirty.value = true;
+}
+
+async function refreshCatalogLibrary() {
+  refreshingLibrary.value = true;
+  try {
+    store.catalogLibrary = await api.getCatalogLibrary();
+  } catch (err) {
+    showToast(err.message, true);
+  } finally {
+    refreshingLibrary.value = false;
+  }
+}
 
 watch(
   () => store.ui.drawers.setup,
@@ -376,10 +454,15 @@ async function saveCamera() {
 }
 
 async function reloadCatalog() {
-  setBusy(true, "正在加载并重建星表索引…");
+  setBusy(true, catForm.index_path ? "正在加载星表与索引…" : "正在加载星表并构建索引…");
   try {
-    const next = await api.loadCatalog({ ...catForm });
+    const next = await api.loadCatalog({
+      ...catForm,
+      catalog_path: catForm.catalog_path?.trim() || null,
+      index_path: catForm.index_path?.trim() || null,
+    });
     applyBackendState(next);
+    Object.assign(catForm, next.config.catalog);
     catalogDirty.value = false;
     showToast("星表索引已就绪");
   } catch (err) {
@@ -410,6 +493,8 @@ async function importPreset(e) {
     const json = JSON.parse(await file.text());
     const next = await api.importPreset(json);
     applyBackendState(next);
+    Object.assign(catForm, next.config.catalog);
+    catalogDirty.value = false;
     showToast("预设已导入并生效");
   } catch (err) {
     showToast(err.message, true);

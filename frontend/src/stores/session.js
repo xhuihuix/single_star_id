@@ -22,6 +22,7 @@ function saveRecentFolder(folder) {
 
 export const store = reactive({
   state: null,
+  catalogLibrary: { catalogs: [], indexes: [] },
   histogram: null,
   wsStatus: "connecting", // connecting | connected | disconnected
 
@@ -93,6 +94,7 @@ export function toggleNightRedMode() {
 
 export function applyBackendState(nextState) {
   store.state = nextState;
+  if (nextState?.catalog_library) store.catalogLibrary = nextState.catalog_library;
   const f = nextState?.frame;
   const key = f ? `${f.frame_id}:${f.revision}` : "";
   if (key && key !== lastFrameKey) {

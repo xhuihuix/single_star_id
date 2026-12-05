@@ -20,10 +20,11 @@ from single_star_id.core import (
     project_unit_rays,
 )
 from single_star_id.server import WebSession, create_app
+from single_star_id.server.param_store import CatalogSpec, ParameterSnapshot
 
 
 def _make_synthetic_star_image(session: WebSession, path: Path) -> None:
-    """用会话内置星表生成一张可被 Triangle/Pyramid 识别的合成星图 PNG。"""
+    """用会话星表生成一张可被 Triangle/Pyramid 识别的合成星图 PNG。"""
     cam_prof = CameraProfile(
         name="TestCam",
         width=640,
@@ -49,9 +50,140 @@ def _make_synthetic_star_image(session: WebSession, path: Path) -> None:
     Image.fromarray(np.clip(img, 0, 255).astype(np.uint8), mode="L").save(path)
 
 
+def test_binary_library_and_default_startup(binary_catalog_files, tmp_path, monkeypatch):
+    catalog, index = binary_catalog_files
+    (catalog.parent / "invalid.scat").write_bytes(b"bad format")
+    (catalog.parent / "wrong_extension.sidx").write_bytes(catalog.read_bytes())
+    generate = Mock(side_effect=AssertionError("Synthetic fallback was invoked"))
+    monkeypatch.setattr("single_star_id.server.session.generate_synthetic_catalog", generate)
+    settings = tmp_path / "settings.json"
+    session = WebSession(catalog_dirs=(catalog.parent,), settings_path=settings)
+    client = TestClient(create_app(session))
+
+    response = client.get("/api/catalog/library")
+    assert response.status_code == 200
+    library = response.json()
+    assert library["catalogs"] == [{"path": str(catalog), "name": catalog.name}]
+    assert library["indexes"] == [{
+        "path": str(index),
+        "name": index.name,
+        "build_params": {"index_base": 0, "catalog_max_mag": 5.0, "max_pair_angle_rad": 0.9},
+    }]
+    state = client.get("/api/state").json()
+    assert state["catalog_library"] == library
+    assert state["config"]["catalog"]["kind"] == "binary"
+    assert state["config"]["catalog"]["index_path"] == str(index)
+    assert state["config"]["catalog"]["index_max_mag"] == 5.0
+    assert state["config"]["catalog"]["index_max_angle_deg"] == pytest.approx(np.rad2deg(0.9))
+    assert state["catalog_info"]["index_pairs"] == 1
+    assert isinstance(session.catalog.ids, np.memmap)
+    assert isinstance(session.pair_index.pair_indices, np.memmap)
+
+    assert client.post("/api/catalog/load", json={"index_path": str(index)}).status_code == 200
+    restored = WebSession(catalog_dirs=(), settings_path=settings)
+    assert restored.snapshot.catalog == session.snapshot.catalog
+    np.testing.assert_array_equal(restored.pair_index.pair_indices, [[0, 1]])
+
+    response = client.post("/api/catalog/load", json={"index_path": str(tmp_path / "missing.sidx")})
+    assert response.status_code == 400
+    assert session.snapshot.catalog.index_path == str(index)
+    assert isinstance(session.pair_index.pair_indices, np.memmap)
+    response = client.post("/api/catalog/load", json={"index_path": None})
+    assert response.status_code == 200
+    assert response.json()["config"]["catalog"]["index_path"] is None
+    np.testing.assert_array_equal(session.pair_index.pair_indices, [[0, 1]])
+    assert not isinstance(session.pair_index.pair_indices, np.memmap)
+    generate.assert_not_called()
+
+
+def test_default_startup_builds_index_when_only_catalog_is_available(binary_catalog_files, monkeypatch):
+    catalog, index = binary_catalog_files
+    index.unlink()
+    generate = Mock(side_effect=AssertionError("Synthetic fallback was invoked"))
+    monkeypatch.setattr("single_star_id.server.session.generate_synthetic_catalog", generate)
+    session = WebSession(catalog_dirs=(catalog.parent,))
+    assert session.snapshot.catalog.kind == "binary"
+    assert session.snapshot.catalog.index_path is None
+    np.testing.assert_array_equal(session.pair_index.star_ids, [42, 17])
+    assert session.pair_index.max_angle_rad == pytest.approx(np.deg2rad(30))
+    assert session.pair_index.pair_indices.shape == (0, 2)
+    generate.assert_not_called()
+
+
+def test_startup_falls_back_when_configured_binary_index_fails(binary_catalog_files):
+    catalog, index = binary_catalog_files
+    index.write_bytes(b"broken")
+    session = WebSession(ParameterSnapshot(catalog=CatalogSpec(
+        kind="binary", catalog_path=str(catalog), index_path=str(index), synthetic_stars=100,
+    )))
+    assert session.last_error
+    assert session.snapshot.catalog.kind == "synthetic"
+    assert session.catalog.ids.size == 100
+    assert np.isin(session.pair_index.star_ids, session.catalog.ids).all()
+
+
+def test_local_binary_single_frame_matches_mat_loader(tmp_path):
+    from scipy.io import savemat
+
+    data = Path(__file__).resolve().parents[1] / "data"
+    catalog_path = data / "hip_vmag7.5_johnson_v.scat"
+    index_path = data / "hip_vmag7.5_johnson_v_pairs_mag5_max50deg.sidx"
+    if not (catalog_path.is_file() and index_path.is_file()):
+        pytest.skip("Optional local Hipparcos binary assets are not installed")
+
+    session = WebSession(catalog_dirs=(data,))
+    client = TestClient(create_app(session))
+    state = client.get("/api/state").json()
+    assert state["config"]["catalog"]["catalog_path"] == str(catalog_path)
+    assert state["config"]["catalog"]["index_path"] == str(index_path)
+    catalog, index = session.catalog, session.pair_index
+    # Equivalent MAT fixtures exercise the legacy normalization and 1-based conversion.
+    mat_catalog = tmp_path / "catalog.mat"
+    mat_index = tmp_path / "pairs.mat"
+    savemat(mat_catalog, {"catalog": {
+        "id": catalog.ids, "mag": catalog.mags, "dir_icrf": catalog.dirs_icrf,
+    }})
+    savemat(mat_index, {"pair_angle_index": {
+        "pair_angle_rad": index.angles_rad, "pair_star_idx": index.pair_indices + 1,
+        "star_id": index.star_ids, "star_dir_icrf": index.star_dirs,
+        "build_params": {"catalog_max_mag": index.max_mag, "max_pair_angle_rad": index.max_angle_rad},
+    }})
+
+    image = tmp_path / "hipparcos.png"
+    _make_synthetic_star_image(session, image)
+    assert client.post("/api/frame/open", json={"path": str(image)}).status_code == 200
+    detection = client.post("/api/detect").json()
+    assert detection["detection"]["count"] == 12
+
+    def recognize():
+        results = {}
+        for algorithm in ("Triangle", "Pyramid"):
+            response = client.post("/api/identify", json={"algorithm": algorithm})
+            assert response.status_code == 200
+            result = response.json()["recognition"]
+            assert result["accepted"]
+            assert result["reprojection"]["inlier_count"] == 12
+            results[algorithm] = result
+        return results
+
+    binary_results = recognize()
+    response = client.post("/api/catalog/load", json={
+        "kind": "mat", "catalog_path": str(mat_catalog), "index_path": str(mat_index),
+    })
+    assert response.status_code == 200
+    np.testing.assert_array_equal(index.pair_indices, session.pair_index.pair_indices)
+    for algorithm, mat_result in recognize().items():
+        binary_result = binary_results[algorithm]
+        assert binary_result["matched_star_ids"] == mat_result["matched_star_ids"]
+        assert binary_result["ra_dec_roll"] == pytest.approx(mat_result["ra_dec_roll"], abs=1e-10)
+        assert binary_result["reprojection"]["rms_px"] == pytest.approx(
+            mat_result["reprojection"]["rms_px"], abs=1e-10,
+        )
+
+
 class TestWebServer(unittest.TestCase):
     def setUp(self) -> None:
-        self.session = WebSession()
+        self.session = WebSession(ParameterSnapshot(), catalog_dirs=())
         self.app = create_app(self.session)
         self.client = TestClient(self.app)
 

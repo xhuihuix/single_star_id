@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 import uvicorn
 
+from .catalog_library import scan_catalog_library
 from .param_store import default_settings_path
 from .session import WebSession
 from .watch_service import WatchFolderService
@@ -63,7 +64,11 @@ def create_app(session: WebSession | None = None) -> FastAPI:
 
     @app.get("/api/state")
     def api_get_state() -> dict[str, Any]:
-        return sess.get_state()
+        return {**sess.get_state(), "catalog_library": api_catalog_library()}
+
+    @app.get("/api/catalog/library")
+    def api_catalog_library() -> dict[str, Any]:
+        return scan_catalog_library(sess.catalog_dirs)
 
     @app.post("/api/frame/open")
     def api_open_frame(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:

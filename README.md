@@ -23,6 +23,12 @@ python scripts/launch_web.py
 
 服务在本地回环地址启动，并自动打开默认浏览器。Windows 下也可双击 `launch_web.bat` 启动，脚本优先查找 `star-recognition` 环境。运行 `launch_web.bat --check` 可查看选中的 Python 路径。
 
+## 本地星表
+
+将 `.scat` 星表和可选的 `.sidx` 角距特征库放在 `data/catalogs/` 或 `data/`。首次启动时，程序按此目录顺序查找星表，并优先加载同名或以星表文件名加 `_pairs_` 开头的索引。没有配套索引时，程序从星表构建索引。已保存的星表选择会在启动时恢复。
+
+在设置抽屉中选择「二进制星表 (.scat/.sidx)」，可刷新资源列表并分别选择星表和角距库。选择「从当前星表实时构建」时，程序使用抽屉中的极限星等和最大角距。手动路径输入和 MATLAB (.mat) 模式仍可使用。
+
 ## 目录结构
 
 - `specs/`：工程设计规范，入口为 [工程总览](specs/00_OVERVIEW.md) 和 [Web 后端与界面](specs/05_WEB_BACKEND_AND_UI.md)

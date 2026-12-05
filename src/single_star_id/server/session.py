@@ -31,6 +31,8 @@ from single_star_id.core import (
     build_pair_angle_index,
     camera_model_from_profile,
     generate_synthetic_catalog,
+    load_binary_catalog,
+    load_binary_pair_index,
     load_mat_catalog,
     load_mat_pair_index,
     pixels_to_unit_rays,
@@ -54,6 +56,7 @@ from .param_store import (
     snapshot_to_dict,
 )
 from single_star_id.io import load_image_file
+from .catalog_library import DEFAULT_CATALOG_DIRS, scan_catalog_library
 
 
 class WebSession:
@@ -64,9 +67,11 @@ class WebSession:
         snapshot: ParameterSnapshot | None = None,
         *,
         settings_path: str | Path | None = None,
+        catalog_dirs: tuple[Path, ...] = DEFAULT_CATALOG_DIRS,
     ) -> None:
         self._lock = threading.RLock()
         self._settings_path = Path(settings_path) if settings_path is not None else None
+        self.catalog_dirs = catalog_dirs
         persisted = (
             load_preset_if_exists(self._settings_path)
             if snapshot is None and self._settings_path is not None
@@ -90,37 +95,73 @@ class WebSession:
         self.watch_pending_path: Path | None = None
         self.last_error: str | None = None
 
-        self.catalog: StarCatalog = generate_synthetic_catalog(
-            num_stars=self.snapshot.catalog.synthetic_stars,
-            seed=self.snapshot.catalog.synthetic_seed,
-        )
-        self.pair_index: StarPairIndex = build_pair_angle_index(
-            self.catalog,
-            max_mag=self.snapshot.catalog.index_max_mag,
-            max_angle_deg=self.snapshot.catalog.index_max_angle_deg,
-        )
-        self._initialize_catalog()
+        self._initialize_catalog(discover_defaults=snapshot is None and persisted is None)
 
     # ------------------------------------------------------------------
     # 参数持久化与结果时效
     # ------------------------------------------------------------------
-    def _initialize_catalog(self) -> None:
-        """启动时恢复上次使用的 MAT 星表；失败则保留内置合成星表。"""
-        cat = self.snapshot.catalog
-        if cat.kind != "mat" or not cat.catalog_path:
+    def _initialize_catalog(self, *, discover_defaults: bool) -> None:
+        """优先恢复显式配置，其次发现默认资源，最后生成合成星表。"""
+        spec = self.snapshot.catalog
+        candidates = [spec]
+        if discover_defaults or (spec.kind == "binary" and not spec.catalog_path):
+            library = scan_catalog_library(self.catalog_dirs)
+            candidates = []
+            for entry in library["catalogs"]:
+                path = Path(entry["path"])
+                stem = path.stem.casefold()
+                for index in library["indexes"]:
+                    index_stem = Path(index["path"]).stem.casefold()
+                    if (
+                        index_stem == stem
+                        or index_stem.startswith(stem + "_pairs_")
+                        or (len(library["catalogs"]) == len(library["indexes"]) == 1)
+                    ):
+                        candidates.append(replace(
+                            spec, kind="binary", catalog_path=str(path), index_path=index["path"],
+                        ))
+                candidates.append(replace(spec, kind="binary", catalog_path=str(path), index_path=None))
+        fallback = replace(spec, kind="synthetic", catalog_path=None, index_path=None)
+        if fallback not in candidates:
+            candidates.append(fallback)
+        load_error = None
+        for candidate in candidates:
+            try:
+                self._apply_catalog(self.snapshot, candidate)
+            except Exception as exc:
+                if candidate.kind == "synthetic":
+                    raise
+                load_error = exc
+                continue
+            if load_error is not None:
+                self.last_error = f"启动时有星表资源加载失败: {load_error}"
             return
-        try:
-            self.catalog = load_mat_catalog(cat.catalog_path)
-            if cat.index_path:
-                self.pair_index = load_mat_pair_index(cat.index_path)
-            else:
-                self.pair_index = build_pair_angle_index(
-                    self.catalog,
-                    max_mag=cat.index_max_mag,
-                    max_angle_deg=cat.index_max_angle_deg,
-                )
-        except Exception as exc:
-            self.last_error = f"无法恢复上次的 MAT 星表，已回退到内置合成星表: {exc}"
+
+    def _apply_catalog(self, snapshot: ParameterSnapshot, spec: CatalogSpec) -> None:
+        if spec.kind == "synthetic":
+            catalog = generate_synthetic_catalog(num_stars=spec.synthetic_stars, seed=spec.synthetic_seed)
+        elif spec.kind in ("binary", "mat"):
+            if not spec.catalog_path:
+                raise ValueError(f"catalog_path is required when kind={spec.kind!r}")
+            loader = load_binary_catalog if spec.kind == "binary" else load_mat_catalog
+            catalog = loader(spec.catalog_path)
+        else:
+            raise ValueError(f"Unsupported catalog kind: {spec.kind}")
+
+        if spec.kind != "synthetic" and spec.index_path:
+            loader = load_binary_pair_index if spec.kind == "binary" else load_mat_pair_index
+            pair_index = loader(spec.index_path)
+            spec = replace(
+                spec, index_max_mag=pair_index.max_mag,
+                index_max_angle_deg=float(np.rad2deg(pair_index.max_angle_rad)),
+            )
+        else:
+            pair_index = build_pair_angle_index(
+                catalog, max_mag=spec.index_max_mag, max_angle_deg=spec.index_max_angle_deg,
+            )
+        self.catalog: StarCatalog = catalog
+        self.pair_index: StarPairIndex = pair_index
+        self.snapshot = replace(snapshot, catalog=spec)
 
     def _persist_settings(self) -> None:
         if self._settings_path is None:
@@ -393,73 +434,28 @@ class WebSession:
 
     def load_catalog(self, payload: dict[str, Any]) -> dict[str, Any]:
         with self._lock:
-            cur_cat = self.snapshot.catalog
-            kind = str(payload.get("kind", cur_cat.kind))
-            max_mag = float(payload.get("index_max_mag", cur_cat.index_max_mag))
-            max_angle_deg = float(payload.get("index_max_angle_deg", cur_cat.index_max_angle_deg))
-
-            if kind == "synthetic":
-                n_stars = int(payload.get("synthetic_stars", cur_cat.synthetic_stars))
-                seed = int(payload.get("synthetic_seed", cur_cat.synthetic_seed))
-                self.catalog = generate_synthetic_catalog(num_stars=n_stars, seed=seed)
-                self.pair_index = build_pair_angle_index(
-                    self.catalog,
-                    max_mag=max_mag,
-                    max_angle_deg=max_angle_deg,
-                )
-                cat_spec = CatalogSpec(
-                    kind="synthetic",
-                    synthetic_stars=n_stars,
-                    synthetic_seed=seed,
-                    index_max_mag=max_mag,
-                    index_max_angle_deg=max_angle_deg,
-                )
-            elif kind == "mat":
-                cat_path = payload.get("catalog_path") or cur_cat.catalog_path
-                idx_path = payload.get("index_path")
-                if not cat_path:
-                    raise ValueError("catalog_path is required when kind='mat'")
-                self.catalog = load_mat_catalog(cat_path)
-                if idx_path:
-                    self.pair_index = load_mat_pair_index(idx_path)
-                    max_mag = self.pair_index.max_mag
-                    max_angle_deg = float(np.rad2deg(self.pair_index.max_angle_rad))
-                else:
-                    self.pair_index = build_pair_angle_index(
-                        self.catalog,
-                        max_mag=max_mag,
-                        max_angle_deg=max_angle_deg,
-                    )
-                cat_spec = CatalogSpec(
-                    kind="mat",
-                    catalog_path=str(cat_path),
-                    index_path=str(idx_path) if idx_path else None,
-                    synthetic_stars=cur_cat.synthetic_stars,
-                    synthetic_seed=cur_cat.synthetic_seed,
-                    index_max_mag=max_mag,
-                    index_max_angle_deg=max_angle_deg,
-                )
-            else:
-                raise ValueError(f"Unsupported catalog kind: {kind}")
-
-            self.snapshot = ParameterSnapshot(
-                schema_version=self.snapshot.schema_version,
-                name=self.snapshot.name,
-                created_at=self.snapshot.created_at,
-                algorithm=self.snapshot.algorithm,
-                camera=self.snapshot.camera,
-                catalog=cat_spec,
-                detection=self.snapshot.detection,
-                geometric=self.snapshot.geometric,
-                input_opts=self.snapshot.input_opts,
-                view=self.snapshot.view,
-                use_roi=self.snapshot.use_roi,
-                roi=self.snapshot.roi,
+            current = self.snapshot.catalog
+            kind = str(payload.get("kind", current.kind))
+            catalog_path = payload.get("catalog_path") or (current.catalog_path if kind == current.kind else None)
+            index_path = payload.get("index_path")
+            spec = CatalogSpec(
+                kind=kind,
+                catalog_path=str(catalog_path) if catalog_path and kind != "synthetic" else None,
+                index_path=str(index_path) if index_path and kind != "synthetic" else None,
+                synthetic_stars=int(payload.get("synthetic_stars", current.synthetic_stars)),
+                synthetic_seed=int(payload.get("synthetic_seed", current.synthetic_seed)),
+                index_max_mag=float(payload.get("index_max_mag", current.index_max_mag)),
+                index_max_angle_deg=float(payload.get("index_max_angle_deg", current.index_max_angle_deg)),
             )
-            self._persist_settings()
-            self.recognition = None
-            self._recognition_token = None
-            return self.get_state()
+            return self._load_catalog_and_update_state(self.snapshot, spec)
+
+    def _load_catalog_and_update_state(self, snapshot: ParameterSnapshot, spec: CatalogSpec) -> dict[str, Any]:
+        self._apply_catalog(snapshot, spec)
+        self.last_error = None
+        self._persist_settings()
+        self.recognition = None
+        self._recognition_token = None
+        return self.get_state()
 
     # ------------------------------------------------------------------
     # 提取、筛选与识别
@@ -590,16 +586,7 @@ class WebSession:
     def import_preset(self, data: dict[str, Any]) -> dict[str, Any]:
         with self._lock:
             snap = snapshot_from_dict(data)
-            self.snapshot = snap
-            return self.load_catalog({
-                "kind": snap.catalog.kind,
-                "catalog_path": snap.catalog.catalog_path,
-                "index_path": snap.catalog.index_path,
-                "synthetic_stars": snap.catalog.synthetic_stars,
-                "synthetic_seed": snap.catalog.synthetic_seed,
-                "index_max_mag": snap.catalog.index_max_mag,
-                "index_max_angle_deg": snap.catalog.index_max_angle_deg,
-            })
+            return self._load_catalog_and_update_state(snap, snap.catalog)
 
     # ------------------------------------------------------------------
     # 状态序列化
